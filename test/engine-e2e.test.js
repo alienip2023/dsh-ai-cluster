@@ -152,6 +152,154 @@ function dispatchExec(engine, { goal, taskId, workspace, timeoutMs, outputs, art
 
 /* ─────────────────────── exec 任务全链路 ─────────────────────── */
 
+test('failed task creation is not cached as a duplicate', (t) => {
+  const { store, workspace } = makeEngine(t, { root: tmpRoot(t) })
+  const spec = { taskId: 'create-retry', mode: 'exec', goal: 'test' }
+  const options = { nodeId: 'test-node', workspace }
+  const fault = t.mock.method(store, 'persist', () => { throw new Error('injected disk error') })
+  assert.throws(() => store.create(spec, options), /injected disk error/)
+  assert.equal(store.has(spec.taskId), false)
+  fault.mock.restore()
+  assert.equal(store.create(spec, options).created, true)
+})
+
+test('failed running transition releases the slot without starting the task', async (t) => {
+  const { engine, store, frames, workspace } = makeEngine(t, { root: tmpRoot(t), maxConcurrent: 1 })
+  const options = { nodeId: 'test-node', workspace }
+  dispatchExec(engine, { taskId: 'following-task', workspace, goal: writeFileCmd('following.txt', 'ok') })
+  await waitFrame(frames, 'task/end', (d) => d.taskId === 'following-task')
+  const spec = { taskId: 'disk-error', mode: 'exec', goal: writeFileCmd('must-not-run.txt', 'no') }
+  store.create(spec, options)
+  const persist = store.persist.bind(store)
+  t.mock.method(store, 'persist', (record) => {
+    if (record.taskId === spec.taskId && record.status === TASK_STATUS.RUNNING) throw new Error('injected disk error')
+    return persist(record)
+  })
+  await engine.execute(spec.taskId)
+  assert.equal(engine.running.size, 0)
+  assert.equal(store.get(spec.taskId).status, TASK_STATUS.FAILED)
+  assert.equal(fs.existsSync(path.join(workspace, 'must-not-run.txt')), false)
+  dispatchExec(engine, { taskId: 'after-error', workspace, goal: writeFileCmd('after.txt', 'ok') })
+  const end = await waitFrame(frames, 'task/end', (d) => d.taskId === 'after-error')
+  assert.equal(end.data.status, TASK_STATUS.COMPLETED)
+})
+
+function makeStartFaultEngine(t) {
+  const fixture = makeEngine(t, { root: tmpRoot(t), maxConcurrent: 1 })
+  const { engine, runner, store, workspace } = fixture
+  const runs = []
+  runner.run = async ({ taskId }) => {
+    runs.push(taskId)
+    return { ok: true, exitCode: 0, final: 'ok' }
+  }
+  t.after(() => engine.stop())
+  const persist = store.persist.bind(store)
+  const writes = []
+  const taskId = 'disk-recovery'
+  const fault = t.mock.method(store, 'persist', (record) => {
+    if (record.taskId === taskId && record.status !== TASK_STATUS.QUEUED) {
+      writes.push(record.status)
+      throw new Error('injected disk error')
+    }
+    return persist(record)
+  })
+  const accept = (id = taskId) => {
+    const result = validateTaskStart({ taskId: id, mode: 'agent', goal: 'test', workspace })
+    assert.equal(result.ok, true)
+    return engine.accept(result.spec)
+  }
+  return { ...fixture, taskId, accept, runs, writes, restore: () => fault.mock.restore() }
+}
+
+test('double start write failure backs off and resumes the same queued task once', async (t) => {
+  const { engine, store, frames, taskId, accept, runs, writes, restore } = makeStartFaultEngine(t)
+  assert.equal(accept().accepted, true)
+  assert.deepEqual(writes, [TASK_STATUS.RUNNING, TASK_STATUS.FAILED])
+  assert.equal(store.get(taskId).status, TASK_STATUS.QUEUED)
+  const diskRecord = () => JSON.parse(fs.readFileSync(store.fileFor(taskId), 'utf8'))
+  assert.equal(diskRecord().status, TASK_STATUS.QUEUED)
+  assert.deepEqual(runs, [])
+  assert.equal(engine.running.size, 0)
+  assert.equal(engine.queueStats().queued, 1)
+
+  // An ordinary pump must not turn a persistent write error into a tight loop.
+  await engine.pump()
+  assert.deepEqual(writes, [TASK_STATUS.RUNNING, TASK_STATUS.FAILED])
+  accept('healthy-follower')
+  const follower = await waitFrame(frames, 'task/end', (d) => d.taskId === 'healthy-follower', { timeoutMs: 3000 })
+  assert.equal(follower.data.status, TASK_STATUS.COMPLETED)
+  assert.deepEqual(runs, ['healthy-follower'])
+  assert.equal(accept().duplicate, true)
+  restore()
+
+  const end = await waitFrame(frames, 'task/end', (d) => d.taskId === taskId, { timeoutMs: 3000 })
+  assert.equal(end.data.status, TASK_STATUS.COMPLETED)
+  assert.equal(diskRecord().status, TASK_STATUS.COMPLETED)
+  assert.equal(diskRecord().attempts, 1)
+  assert.deepEqual(runs, ['healthy-follower', taskId])
+  assert.equal(engine.queueStats().queued, 0)
+  assert.equal(accept().duplicate, true)
+  assert.equal(frames.filter((f) => f.type === 'task/progress' && f.data.taskId === taskId && f.data.phase === 'started').length, 1)
+})
+
+test('a task waiting for storage recovery can still be cancelled before start', async (t) => {
+  const { engine, store, frames, taskId, accept, runs, restore } = makeStartFaultEngine(t)
+  accept()
+  await assert.rejects(engine.cancel(taskId), /injected disk error/)
+  restore()
+  assert.equal(await engine.cancel(taskId), true)
+  assert.equal(store.get(taskId).status, TASK_STATUS.ABORTED)
+  assert.equal(JSON.parse(fs.readFileSync(store.fileFor(taskId), 'utf8')).status, TASK_STATUS.ABORTED)
+  assert.equal(frames.find((f) => f.type === 'task/end' && f.data.taskId === taskId).data.status, TASK_STATUS.ABORTED)
+  assert.deepEqual(runs, [])
+})
+
+test('persistent start write failures are rate limited and stop with the engine', (t) => {
+  const { engine, store, taskId, accept, runs, writes, restore } = makeStartFaultEngine(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  accept()
+  t.mock.timers.tick(999)
+  assert.deepEqual(writes, [TASK_STATUS.RUNNING, TASK_STATUS.FAILED])
+  t.mock.timers.tick(1)
+  assert.deepEqual(writes, [TASK_STATUS.RUNNING, TASK_STATUS.FAILED, TASK_STATUS.RUNNING, TASK_STATUS.FAILED])
+  assert.equal(engine.running.size, 0)
+
+  engine.stop()
+  restore()
+  t.mock.timers.tick(5000)
+  assert.equal(store.get(taskId).status, TASK_STATUS.QUEUED)
+  assert.deepEqual(runs, [])
+})
+
+test('a task that already ran is not retried after both terminal writes fail', async (t) => {
+  const { engine, store, runner, workspace } = makeEngine(t, { root: tmpRoot(t) })
+  const runs = []
+  runner.run = async ({ taskId }) => {
+    runs.push(taskId)
+    return { ok: true, exitCode: 0, final: 'ok' }
+  }
+  const spec = { taskId: 'terminal-write-fault', mode: 'agent', goal: 'test' }
+  store.create(spec, { nodeId: 'test-node', workspace })
+  const persist = store.persist.bind(store)
+  const writes = []
+  const fault = t.mock.method(store, 'persist', (record) => {
+    if (record.endedAt != null) {
+      writes.push(record.status)
+      throw new Error('injected disk error')
+    }
+    return persist(record)
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => { engine.stop(); store.close() })
+
+  await engine.execute(spec.taskId)
+  assert.deepEqual(writes, [TASK_STATUS.COMPLETED, TASK_STATUS.FAILED])
+  fault.mock.restore()
+  t.mock.timers.tick(5000)
+  assert.equal(store.get(spec.taskId).status, TASK_STATUS.RUNNING)
+  assert.deepEqual(runs, [spec.taskId])
+})
+
 test('engine e2e：exec 任务 → accept / summary(handoff) / end=completed', async (t) => {
   const root = tmpRoot(t)
   const { engine, frames, workspace, store } = makeEngine(t, { root })
@@ -320,7 +468,7 @@ test('engine e2e：同 taskId 二次 accept 返回 duplicate 且不重跑', asyn
  * 【D5 已修复】正常失败路径的 task/end 曾不带 error。
  *
  * 原缺陷：成功/失败共用的 task/end 只发 {taskId,nodeId,status,durationMs,manifestCounts}，
- * 而 catch 路径与未知 taskId 路径都带 error。hub 侧 NodeRegistry 只有
+ * 而 catch 路径带 error。hub 侧 NodeRegistry 只有
  * `if (d.error) t.error = d.error`，于是普通失败任务在 hub 投影里 error 恒为 null，
  * remote_status 显示不出错误原因（只能靠 remote_handoff 从 handoff 里看）。
  * 修复：失败路径的 task/end 也带 error（含 code / message / exitCode），两条路径一致。
@@ -355,11 +503,6 @@ test('[D5 回归] 失败任务的 task/end 带 error，与 catch 路径一致', 
   assert.equal(okEnd.data.status, TASK_STATUS.COMPLETED)
   assert.equal(okEnd.data.error, undefined, 'D5 修复：成功路径不带 error')
 
-  // 对照：未知 taskId 的 task/end 同样带 error（两条路径现在一致）
-  frames.length = 0
-  await engine.cancel('t-d5-unknown')
-  const end2 = await waitFrame(frames, 'task/end', (d) => d.taskId === 't-d5-unknown')
-  assert.ok(end2.data.error, '对照：cancel 未知任务的 task/end 带 error')
   engine.running.clear()
   engine.queue.length = 0
 })
@@ -484,15 +627,13 @@ test('[D6 回归] cancel 在跑的任务 → 落成 aborted（不是 failed）',
   engine.queue.length = 0
 })
 
-test('engine e2e：cancel 未知 taskId → 回 failed/unknown 且返回 false', async (t) => {
+test('engine e2e：cancel 未知 taskId 返回 false，不伪造任务终态', async (t) => {
   const root = tmpRoot(t)
   const { engine, frames } = makeEngine(t, { root })
 
   const ok = await engine.cancel('t-nope')
   assert.equal(ok, false)
-  const end = await waitFrame(frames, 'task/end', (d) => d.taskId === 't-nope')
-  assert.equal(end.data.status, TASK_STATUS.FAILED)
-  assert.equal(end.data.error.code, 'task-unknown')
+  assert.equal(frames.length, 0)
 })
 
 /* ─────────────────────── 工作区校验 ─────────────────────── */

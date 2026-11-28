@@ -59,7 +59,10 @@ import {
   validateMemWrite,
   validateNodeConfigResult,
 } from '../wire/index.js'
-import { HUB_CAPS } from '../caps/index.js'
+import { HUB_CAPS, TASK_SYNC_PAGES_CAP } from '../caps/index.js'
+
+// This alternate registry does not implement paged task/sync; only the live hub advertises it.
+const ROSTER_HUB_CAPS = HUB_CAPS.filter(cap => cap !== TASK_SYNC_PAGES_CAP)
 import {
   E2E_MARKER,
   createSession,
@@ -1729,7 +1732,7 @@ export function withHandshake(Base) {
         serverTime: Date.now(),
         // M4：能力宣告。节点据此决定要不要发 mem/*（旧 hub 没有这一项，
         // 节点一个记忆帧都不发）。
-        caps: [...HUB_CAPS],
+        caps: [...ROSTER_HUB_CAPS],
       }
       // 身份证明放在 welcome 里：副机在 markOnline **之前**先验 hub，
       // 验不过连上线资格都没有（副机侧 transport.js 负责拒绝）。
@@ -1783,7 +1786,7 @@ export function withHandshake(Base) {
       // relay 模式没有 welcome，身份帧是节点唯一能拿到 hub 能力的地方。
       // caps 放在签名载荷外层：签名只覆盖身份字段，能力只是"hub 声明"，
       // 节点据它决定发不发 mem/*（旧 hub 不带这一项 → 节点保持零帧）。
-      return this.send(rec.nodeId, HUB_TO_NODE.IDENTITY, { ...payload, caps: [...HUB_CAPS],
+      return this.send(rec.nodeId, HUB_TO_NODE.IDENTITY, { ...payload, caps: [...ROSTER_HUB_CAPS],
         ...(rec.hello?.peerUrl ? { peerSecret: rec.peerSecret } : {}),
       })
     }

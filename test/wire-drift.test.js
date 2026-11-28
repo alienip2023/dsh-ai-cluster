@@ -18,6 +18,7 @@ const ONLY_IN_LIB = {
   BOT_PROFILE_UPDATE_CAP: 'capability flags: see BOT_ACTION_CAP',
   BOT_TURN_MODE_CAP: 'capability flags: see BOT_ACTION_CAP',
   HUB_CAPS: 'capability flags: see BOT_ACTION_CAP',
+  TASK_SYNC_PAGES_CAP: 'capability flags: see BOT_ACTION_CAP',
   MEMORY_CAPS: 'capability flags: see BOT_ACTION_CAP',
   ROSTER_CARDS_CAP: 'capability flags: see BOT_ACTION_CAP',
   BOT_TRACE_CAP: 'capability flags: see BOT_ACTION_CAP',

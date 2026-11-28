@@ -11,7 +11,7 @@
  *
  *   · **hub 半死**：`applyHub` 里工具注册在路由注册之后 —— 缺 `tools` 时
  *     路由全部注册成功、`/healthz` 返回 200 还带着 `nodes`/`online` 实时计数，
- *     但 **8 个 remote_* 工具全部消失**，插件管理页显示「异常」。
+ *     但任务和高级工具不可用，插件管理页显示「异常」。
  *   · **agent 无工具**：副机缺 `tools` 时 agent 能推理、能调
  *     `load_workspace_dependencies`（DSH 全局注入的），但**没有 shell / 文件读写** ——
  *     看起来"能用"，实际干不了活。
@@ -24,8 +24,8 @@
  * 2. 扫 `lib/hub/index.js` 的 `applyHub` 与 `lib/node/index.js` 的 worker 分支，
  *    找出所有 `ctx.<service>` 属性访问（属性访问在未声明 inject 时会**抛**）
  * 3. 断言这些服务都在 inject 里
- * 4. 用**假 ctx** 真跑一遍 `applyHub`，确认：
- *    · inject 齐全时 8 个工具都注册
+ * 4. 用**假 ctx** 跑 `applyHub` 和插件层的工具注册器，确认：
+ *    · inject 齐全时核心工具、兼容别名和高级工具都注册，且没有重名
  *    · 缺 `tools` 时**不抛错**（只少工具 + 记日志）
  *
  * ── 用法 ────────────────────────────────────────────────────────────────
@@ -178,26 +178,33 @@ function fakeCtx(injectList) {
 }
 
 let applyHub
+let registerClusterTools
 try {
   ;({ applyHub } = await import(new URL('../lib/hub/index.js', import.meta.url).href))
+  ;({ registerClusterTools } = await import(new URL('../lib/plugin/tools/register.js', import.meta.url).href))
 } catch (err) {
-  check('能 import applyHub', false, String(err?.message ?? err))
+  check('能 import applyHub 和 registerClusterTools', false, String(err?.message ?? err))
 }
 
 if (applyHub) {
-  // 4a. inject 齐全 → 不抛，且 24 个工具都在（任务/文件/进程/自检/后台/桌面）。
+  // 4a. applyHub 只注册高级工具，核心工具与兼容别名在插件层注册。
   try {
     const ctx = fakeCtx(declared)
-    applyHub(ctx, { role: 'hub', nodeToken: 'nt_diag' })
+    const hub = applyHub(ctx, { role: 'hub', nodeToken: 'nt_diag' })
     check('inject 齐全时 applyHub 不抛', true)
-    check(
-      'inject 齐全时注册 24 个 remote_* 工具',
-      ctx.registered.tools.length === 24,
-      `实际 ${ctx.registered.tools.length} 个：${ctx.registered.tools.join(', ') || '(无)'}`,
-    )
     check('inject 齐全时注册了路由', ctx.registered.routes.length > 0, `${ctx.registered.routes.length} 条`)
+    if (registerClusterTools) {
+      registerClusterTools({ ctx, registry: hub.registry, pulls: hub.pulls, sessionGate: hub.sessionGate })
+      const names = new Set(ctx.registered.tools)
+      const expected = ['cluster_nodes', 'cluster_task', 'remote_nodes', 'remote_task', 'remote_file', 'remote_screenshot']
+      const missing = expected.filter(name => !names.has(name))
+      const duplicates = ctx.registered.tools.filter((name, index, all) => all.indexOf(name) !== index)
+      check('inject 齐全时注册核心工具、兼容别名和高级工具，无重名',
+        missing.length === 0 && duplicates.length === 0,
+        `实际 ${names.size} 个；缺少：${missing.join(', ') || '(无)'}；重名：${duplicates.join(', ') || '(无)'}`)
+    }
   } catch (err) {
-    check('inject 齐全时 applyHub 不抛', false, String(err?.message ?? err))
+    check('inject 齐全时能启动 hub 并注册工具', false, String(err?.message ?? err))
   }
 
   // 4b. 缺 tools → **不该抛**（容错），只少工具

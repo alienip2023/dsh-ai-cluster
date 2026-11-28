@@ -88,7 +88,7 @@ test('MP1-A1.4 UNMET-A1.4-ABORTED-PROVEN: real task/end aborted ingest and sync-
   mk(registry, 'e1'); mk(registry, 's1')
   frame(registry, NODE_TO_HUB.TASK_END, { taskId: 'e1', status: 'aborted' })
   assert.equal(registry.getTask('e1').status, 'aborted')
-  frame(registry, NODE_TO_HUB.TASK_SYNC, { tasks: [{ taskId: 's1', status: 'aborted', updatedAt: 10 }] })
+  frame(registry, NODE_TO_HUB.TASK_SYNC, { taskId: 's1', tasks: [{ taskId: 's1', status: 'aborted', updatedAt: 10 }] })
   for (const id of ['e1', 's1']) {
     const v = taskView(registry.taskView(registry.getTask(id)), { nowMs: NOW })
     assert.equal(v.status, 'aborted', 'existing status is not negated')
@@ -270,7 +270,7 @@ test('MP1-C-6/A1.5 plugin route and public hub route agree (list/detail/cancel r
   mk(registry, 'a'); mk(registry, 'b'); mk(registry, 'c'); mk(registry, 'd'); mk(registry, 'e'); mk(registry, 'f')
   frame(registry, NODE_TO_HUB.TASK_END, { taskId: 'b', status: 'failed' })
   frame(registry, NODE_TO_HUB.TASK_END, { taskId: 'c', status: 'interrupted' })
-  frame(registry, NODE_TO_HUB.TASK_SYNC, { tasks: [{ taskId: 'd', status: 'aborted', updatedAt: 10 }] })
+  frame(registry, NODE_TO_HUB.TASK_SYNC, { taskId: 'd', tasks: [{ taskId: 'd', status: 'aborted', updatedAt: 10 }] })
   const captured = []
   const disposers = registerPluginRoutes({ ctx: { webServer: { register: (r) => { captured.push(r); return () => {} } }, connection: undefined },
     registry, pulls: {}, log: () => {}, defaults: {}, config: { role: 'hub' } })

@@ -174,17 +174,14 @@ test('cancelTask：挂起任务走本地拒绝，不发 TASK_CANCEL 帧', (t) =>
   assert.equal(frames.length, 0, '任务没到过副机，没有可取消的东西')
 })
 
-test('sync 对账：审批挂起中的任务绝不被"sync 里没有"清掉', (t) => {
-  // ackTimeoutMs=0 让宽限期失效：没有保护的话，任何一次 sync 都会清掉挂起任务
+test('sync 对账：缺席不能清掉待审批或尚未确认送达的任务', (t) => {
   const { registry } = setup(t, { ackTimeoutMs: 0 })
   registry.createTask({ nodeId: 'n1', spec: EXEC_SPEC('t1') })
   registry.handleFrameFor('n1', { t: 'task/sync', d: { tasks: [] } })
   assert.equal(registry.getTask('t1').status, TASK_STATUS.PENDING_APPROVAL, '挂起任务必须存活')
-  // 对照组：派发后未被接受的非挂起任务在同样条件下会被清（既有语义不回退）
   registry.createTask({ nodeId: 'n1', spec: validateTaskStart({ taskId: 't2', goal: 'g', mode: 'exec', approval: 'auto', origin: 'hub' }).spec })
-  registry.getTask('t2').accepted = false
   registry.handleFrameFor('n1', { t: 'task/sync', d: { tasks: [] } })
-  assert.equal(registry.getTask('t2'), undefined)
+  assert.equal(registry.getTask('t2').status, TASK_STATUS.QUEUED, '缺席快照不能证明原派单未送达')
 })
 
 test('dispose：挂起定时器全部清掉，不泄漏', (t) => {

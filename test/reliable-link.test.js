@@ -1,7 +1,7 @@
 // W0（DESIGN-work-model.md §8）：可靠通道。三方（node011、hub、node010）用内存网络接起来，注入断线、重复、
 // 处理失败、重启、对方离线，检查「恰好处理一次」。
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -48,6 +48,26 @@ test('REL-1 a message is handled once and the sender forgets it when acked', asy
   await n.settle()
   assert.deepEqual(hub.handled.map(m => [m.type, m.data.x, m.from, m.rid]), [['test/echo', 1, 'n11', rid]])
   assert.deepEqual(a.link.pending(), [])
+})
+
+test('REL durable enqueue rejects an unwritable store and permits retry with the same id', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rel-write-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const blocked = join(dir, 'blocked')
+  const file = join(blocked, 'reliable.json')
+  writeFileSync(blocked, '')
+  const n = net()
+  const a = n.node('n11', { file })
+  const rid = 'durable-retry'
+  const post = () => a.link.post('hub', 'test/echo', { x: 1 }, { rid })
+  assert.throws(post)
+  assert.equal(n.wire.length, 0)
+  assert.deepEqual(a.link.pending(), [])
+
+  renameSync(blocked, join(dir, 'former-blocker'))
+  n.cut('n11', 'hub')
+  assert.equal(post(), rid)
+  assert.deepEqual(n.node('n11', { file }).link.pending().map(p => p.rid), [rid])
 })
 
 test('REL-2 a resend (ack lost) is acked again and never handled twice', async () => {

@@ -87,6 +87,25 @@ test('remote_screenshot downloads verified PNG and releases id', async (t) => {
   assert.equal(h.audit[0][0], 'desktop.capture')
 })
 
+test('file downloads and screenshots finish short writes before reporting success', async (t) => {
+  const h = harness(t)
+  const source = path.join(h.remote, 'sample.bin')
+  const localPath = path.join(h.dir, 'received.bin')
+  fs.writeFileSync(source, 'abcdef')
+  const writeSync = fs.writeSync
+  const shortWrite = t.mock.method(fs, 'writeSync', (fd, data, offset = 0, length = data.length, position = null) =>
+    writeSync(fd, data, offset, Math.min(1, length), position))
+  let shot
+  try {
+    await h.definitions.get('remote_file').execute({ action: 'fetch', path: source, localPath })
+    shot = await h.definitions.get('remote_screenshot').execute({})
+  } finally {
+    shortWrite.mock.restore()
+  }
+  assert.equal(fs.readFileSync(localPath, 'utf8'), 'abcdef')
+  assert.equal(fs.readFileSync(shot.localPath, 'utf8'), 'PNG!')
+})
+
 test('session gate blocks advanced tools before any RPC', async (t) => {
   const h = harness(t, { sessionGate: createSessionGate({ required: true }) })
   await assert.rejects(h.definitions.get('remote_screenshot').execute({}, { agent: { id: 's1' } }), /remote-agent on/)

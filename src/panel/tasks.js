@@ -18,7 +18,7 @@ import { coreActiveStatuses, coreExplain, coreFailedStatuses, coreFailure, coreF
 /* ── 状态 ──────────────────────────────────────────────────────────── */
 
 export const tasksStatusLabel = {
-  running: '运行中', queued: '排队中', pending_approval: '待批准',
+  running: '运行中', queued: '排队中', pending_approval: '待批准', delivery_unknown: '送达未知',
   completed: '已完成', failed: '失败', aborted: '已中止', interrupted: '已中断', rejected: '已拒绝', unknown: '未知',
 }
 export const tasksTerminalStatuses = ['completed', 'failed', 'aborted', 'interrupted', 'rejected']

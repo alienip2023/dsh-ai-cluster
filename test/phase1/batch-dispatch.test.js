@@ -204,15 +204,15 @@ test('batch：缺失 goal 仅拒绝该条，后续继续', async (t) => {
 test('batch：副机回绝一条任务后继续派发', async (t) => {
   const env = setup(t)
   const send = env.registry.send
-  env.registry.send = (nodeId, type, data) => {
+  env.registry.send = (nodeId, type, data, opts) => {
     if (type === HUB_TO_NODE.TASK_START && data.goal === 'deny') {
-      env.registry.handleFrameFor(nodeId, { t: NODE_TO_HUB.TASK_END, d: {
-        taskId: data.taskId, status: TASK_STATUS.FAILED,
+      env.registry.handleFrameFor(nodeId, { t: NODE_TO_HUB.TASK_END, r: opts.id, d: {
+        taskId: data.taskId, replyTo: opts.id, status: TASK_STATUS.FAILED, rejectedBeforeAccept: true,
         error: { code: 'workspace-denied', message: 'outside allowed roots' },
       } })
       return true
     }
-    return send(nodeId, type, data)
+    return send(nodeId, type, data, opts)
   }
   const out = await env.batch({ tasks: [{ goal: 'deny', workspace: '/etc' }, { goal: 'work' }] })
   assert.equal(out.rejected, 1)

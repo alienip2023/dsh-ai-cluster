@@ -7,7 +7,7 @@ import { registerRemoteTools } from '../lib/hub/tools.js'
 import { HUB_TO_NODE, NODE_TO_HUB, RemoteAgentError, TASK_STATUS } from '../lib/protocol.js'
 
 // 使用真实 registry 的路由、审批、任务存储和回执等待，只替换网络传输。
-function setup(t, { roots = ['/srv/work'], caps = [], report = { verdict: 'ok' } } = {}) {
+function setup(t, { roots = ['/srv/work'], caps = [], report = { verdict: 'ok' }, ack = true } = {}) {
   const frames = []
   const checks = []
   const tools = new Map()
@@ -18,7 +18,7 @@ function setup(t, { roots = ['/srv/work'], caps = [], report = { verdict: 'ok' }
   })
   registry.send = (nodeId, type, data) => {
     frames.push({ nodeId, type, data })
-    if (type === HUB_TO_NODE.TASK_START) {
+    if (type === HUB_TO_NODE.TASK_START && ack) {
       registry.handleFrameFor(nodeId, {
         t: NODE_TO_HUB.TASK_ACCEPT,
         d: { taskId: data.taskId, status: TASK_STATUS.QUEUED, workspace: data.workspace ?? roots[0], runner: 'fake' },
@@ -38,6 +38,21 @@ function setup(t, { roots = ['/srv/work'], caps = [], report = { verdict: 'ok' }
   }
   return { registry, frames, checks, tools, call, batch: (args, exec) => call('remote_task_batch', args, exec) }
 }
+
+test('batch: delivery unknown is reported separately from rejection, without resubmission', async (t) => {
+  const env = setup(t, { ack: false })
+  const keepAlive = setTimeout(() => {}, 1000)
+  t.after(() => clearTimeout(keepAlive))
+  const out = await env.batch({ tasks: [{ goal: 'no-ack fixture' }] })
+  assert.equal(out.accepted, 0)
+  assert.equal(out.rejected, 0)
+  assert.equal(out.deliveryUnknown, 1)
+  assert.equal(out.results[0].status, 'delivery_unknown')
+  assert.deepEqual(env.frames.map(({ type, data }) => [type, data.taskId]), [
+    [HUB_TO_NODE.TASK_START, out.results[0].taskId],
+    [HUB_TO_NODE.TASK_QUERY, out.results[0].taskId],
+  ])
+})
 
 test('batch：3 条任务返回不同 taskId，全部 accepted，规格完整透传', async (t) => {
   const env = setup(t)
@@ -204,15 +219,15 @@ test('batch：缺失 goal 仅拒绝该条，后续继续', async (t) => {
 test('batch：副机回绝一条任务后继续派发', async (t) => {
   const env = setup(t)
   const send = env.registry.send
-  env.registry.send = (nodeId, type, data) => {
+  env.registry.send = (nodeId, type, data, opts) => {
     if (type === HUB_TO_NODE.TASK_START && data.goal === 'deny') {
-      env.registry.handleFrameFor(nodeId, { t: NODE_TO_HUB.TASK_END, d: {
-        taskId: data.taskId, status: TASK_STATUS.FAILED,
+      env.registry.handleFrameFor(nodeId, { t: NODE_TO_HUB.TASK_END, r: opts.id, d: {
+        taskId: data.taskId, replyTo: opts.id, status: TASK_STATUS.FAILED, rejectedBeforeAccept: true,
         error: { code: 'workspace-denied', message: 'outside allowed roots' },
       } })
       return true
     }
-    return send(nodeId, type, data)
+    return send(nodeId, type, data, opts)
   }
   const out = await env.batch({ tasks: [{ goal: 'deny', workspace: '/etc' }, { goal: 'work' }] })
   assert.equal(out.rejected, 1)

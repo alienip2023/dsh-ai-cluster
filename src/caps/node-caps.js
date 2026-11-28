@@ -10,7 +10,8 @@ export const BOT_TRACE_CAP = 'bot-trace/1'
  * hub welcome 带它 = hub 收得下。节点只在 hub 宣告后才发，旧 hub 不会收到。
  */
 /** hub 在 welcome 里宣告的能力；节点凭它决定要不要发 mem/* 与 bot/trace/bot/stream 帧。 */
-export const HUB_CAPS = Object.freeze([MEMORY_CAPS, BOT_TRACE_CAP])
+export const TASK_SYNC_PAGES_CAP = 'task-sync-pages/1'
+export const HUB_CAPS = Object.freeze([MEMORY_CAPS, BOT_TRACE_CAP, TASK_SYNC_PAGES_CAP])
 export const BOT_MEMORY_UPDATE_CAP = 'bot-memory-update/1'
 /** Profile-only updates require a node that preserves these fields through validation. */
 export const BOT_PROFILE_UPDATE_CAP = 'bot-profile-update/1'

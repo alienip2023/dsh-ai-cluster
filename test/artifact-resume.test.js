@@ -69,6 +69,22 @@ function resumeFiles(dest) {
 
 /* ══════════════════ hub：传输中断 → 晋升保留 ══════════════════ */
 
+test('failed final rename does not remove an existing artifact', async (t) => {
+  const registry = stubRegistry()
+  const pulls = new PullManager({ registry, log: () => {} })
+  const dest = tmpdir()
+  const existing = path.join(dest, 'a.txt')
+  fs.writeFileSync(existing, 'previous artifact')
+  const promise = pulls.pull({ nodeId: 'n1', taskId: 't1', relPath: 'a.txt', dest })
+  const pullId = await until(() => registry.sent.find((f) => f.type === HUB_TO_NODE.ARTIFACT_PULL)?.payload.pullId)
+  assert.ok(pullId)
+  t.mock.method(fs, 'renameSync', () => { throw new Error('injected rename failure') })
+  pulls.ingestBinary(chunkHeader(pullId, 0, { sha256: FULL_SHA, total: 10 }), Buffer.from(FULL))
+  pulls.ingestDone({ pullId, sha256: FULL_SHA, bytes: 10 })
+  await assert.rejects(promise, /cannot finalize artifact/)
+  assert.equal(fs.readFileSync(existing, 'utf8'), 'previous artifact')
+})
+
 test('pull-manager：空闲超时失败后半成品晋升为 resume partial + meta（内容/前缀哈希/字节数正确）', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const registry = stubRegistry()
@@ -558,6 +574,20 @@ test('MP2-R9 logger throws -> same startOffset', async (t) => {
   assert.deepEqual(rejections(fixture.records).map(({ ctx }) => ctx), [
     { pullId: sent.pullId, reason: 'version', decision: 'probeResume' },
   ])
+})
+
+test('resume reopen failure rejects and retires the pending pull', async (t) => {
+  const fixture = await interruptedPull(t)
+  const openSync = fs.openSync
+  t.mock.method(fs, 'openSync', (file, flags, ...args) => {
+    if (file === fixture.part && flags === 'r+') throw new Error('injected reopen failure')
+    return openSync(file, flags, ...args)
+  })
+  const retry = fixture.start()
+  await assert.rejects(retry.sent, /cannot reopen partial for resume/)
+  await assert.rejects(retry.result, /cannot reopen partial for resume/)
+  assert.equal(fixture.pulls.sessions.size, 0)
+  assert.equal(fs.readFileSync(fixture.part, 'utf8'), DIAG_PREFIX)
 })
 
 async function resumeThroughLastChunk(fixture) {

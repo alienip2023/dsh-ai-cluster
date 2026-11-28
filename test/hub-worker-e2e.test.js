@@ -40,8 +40,9 @@ import path from 'node:path'
 import { applyHub, normalizeConfig } from '../lib/hub/index.js'
 import { registerClusterTools } from '../src/tools/register.js'
 import { applyWorker } from '../lib/node/index.js'
-import { PROTOCOL_VERSION, TASK_STATUS } from '../lib/protocol.js'
+import { MAX_CONTROL_FRAME_BYTES, NODE_TO_HUB, PROTOCOL_VERSION, TASK_STATUS } from '../lib/protocol.js'
 import { createRelay, newRelayToken } from '../lib/relay.js'
+import { TaskStore } from '../lib/node/task-store.js'
 
 const IS_WIN = process.platform === 'win32'
 const IS_MAC = process.platform === 'darwin'
@@ -244,7 +245,7 @@ async function setup(t, { root, mode, relay, resourceIntervalMs, nodeToken = '' 
   // stateDir 必须落在临时目录：省略会走 defaultHubStateDir()（用户真实的
   // ~/.dsh-remote-agent/），审计事件就会写进真实证据链 —— 真机验证揪出
   // （docs/verification-repos-routing-real.md §4⑤），跑一次测试写 14 行。
-  const hubConfig = { role: 'hub', systemPrompt: false, stateDir: path.join(root, 'hub-state') }
+  const hubConfig = { role: 'hub', systemPrompt: false, stateDir: path.join(root, 'hub-state'), discovery: { enabled: false } }
   // 口令（可选）：给了才测得到 healthz 的"已鉴权"分支。
   // 同时影响独立监听的安全策略（token 非空才允许绑非回环），
   // 不过测试环境下独立监听默认是关的，不占端口。
@@ -279,6 +280,7 @@ async function setup(t, { root, mode, relay, resourceIntervalMs, nodeToken = '' 
     // maxConcurrent 不传 —— 走生产默认（提案 #26-2 起默认 8，本单前为 4），
     // 让 e2e 与真实装配一致（资源遥测用例钉住这个默认值）。
     resumeQueued: false,
+    discovery: { enabled: false },
   }
   if (mode === 'relay') {
     workerConfig.transportMode = 'relay'
@@ -343,6 +345,44 @@ async function setup(t, { root, mode, relay, resourceIntervalMs, nodeToken = '' 
     httpGetAuthed: (p) => httpGet(port, p, nodeToken),
   }
 }
+
+for (const mode of ['direct', 'relay']) test(`${mode} reconnect: encrypted paging stays online and a terminal result is fetched by ID`, async t => {
+  const root = tmpRoot(t)
+  const store = new TaskStore(path.join(root, 'worker-state'))
+  const workspace = path.join(root, 'ws')
+  const goal = '\u6545\u969c"\\'.repeat(100_000)
+  const ids = Array.from({ length: 6 }, (_, i) => `queued-${i}`)
+  for (const taskId of ids) {
+    store.create({ taskId, mode: 'exec', goal }, { nodeId: 'test-worker', workspace })
+  }
+  assert.ok(Buffer.byteLength(JSON.stringify(store.list().map(rec => store.view(rec)))) > MAX_CONTROL_FRAME_BYTES)
+
+  // Simulate durable completion with the original summary lost before it reached any hub.
+  const taskId = 'completed-before-connect'
+  const final = [{ path: 'build.txt', kind: 'file', bytes: 4, sha256: createHash('sha256').update('done').digest('hex') }]
+  const counts = { total: 1, final: 1, intermediate: 0, other: 0 }
+  store.create({ taskId, mode: 'exec', goal: 'must not run' }, { nodeId: 'test-worker', workspace })
+  store.update(taskId, {
+    status: TASK_STATUS.COMPLETED, endedAt: Date.now(),
+    manifest: { counts },
+    handoff: {
+      taskId, status: TASK_STATUS.COMPLETED, summary: { text: 'done' }, artifacts: { counts, final },
+    },
+  })
+  store.close()
+
+  const relay = mode === 'relay' ? await startRelay(t) : undefined
+  const { hub, nodeId } = await setup(t, { root, mode, relay })
+  const recovered = await waitFor(() => {
+    const rec = hub.registry.getTask(taskId)
+    return ids.every(id => hub.registry.getTask(id)?.status === TASK_STATUS.QUEUED) && rec?.handoff ? rec : false
+  }, { label: 'all sync pages and recovered terminal card' })
+  assert.equal(hub.registry.onlineNodes().length, 1)
+  assert.equal(hub.registry.e2eReady(nodeId), true)
+  assert.deepEqual(recovered.manifest.final, final)
+  assert.equal(recovered.summary.text, 'done')
+  assert.equal(new TaskStore(path.join(root, 'worker-state')).get(taskId).attempts, 0)
+})
 
 /** 派一条 exec 任务并等它进入终态，返回 { taskId, handoff, status }。 */
 async function runExecTask(t, env, { goal, workspace, outputs, timeoutMs, approval } = {}) {
@@ -897,6 +937,23 @@ test('hub⇄worker e2e：remote_cancel 打断长任务并进入终态', async (t
   // D6 已修复：引擎把"取消"正确映射成 aborted（原缺陷是落成 failed）。
   // 详见 engine-e2e.test.js 的 [D6 回归] 用例。
   assert.equal(status.status, TASK_STATUS.ABORTED, 'D6 修复：取消应落成 aborted')
+})
+
+test('hub⇄worker e2e: a cancel without a worker handle is reported but does not end the task', async (t) => {
+  const env = await setup(t, { root: tmpRoot(t), mode: 'direct' })
+  await waitFor(() => env.hub.registry.e2eReady(env.nodeId), { label: 'task link is ready' })
+  const taskId = 'fixture-no-live-handle'
+  // A stale RUNNING view lets the hub send the cancel; the worker has neither a record nor a handle.
+  env.hub.registry.handleFrameFor(env.nodeId, {
+    t: NODE_TO_HUB.TASK_PROGRESS, d: { taskId, status: TASK_STATUS.RUNNING },
+  }, { peer: true })
+  assert.equal((await env.tool('remote_cancel')({ taskId })).requested, true)
+  const evidence = await waitFor(() => env.hub.registry.getTask(taskId).progressTail.find(({ phase }) => phase === 'cancel-not-applied'), {
+    label: 'worker explicitly replied to cancel', timeoutMs: 3000,
+  })
+  assert.match(evidence.detail, /未取消/)
+  assert.equal(env.hub.registry.getTask(taskId).status, TASK_STATUS.RUNNING)
+  assert.equal(env.hub.registry.getTask(taskId).endedAt, null)
 })
 
 /* ══════════════════════════════════════════════════════════════════
