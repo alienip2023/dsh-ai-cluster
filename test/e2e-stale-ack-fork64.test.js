@@ -83,7 +83,8 @@ function startNode(srv, nodeId, t, o = {}) {
 }
 
 /**
- * Hub that delays ALL E2E_ACK frames by `ackDelayMs` ms. Heal is disabled (maxAttempts: 0)
+ * Hub that delays the first E2E_ACK, or holds it for explicit release if
+ * `ackDelayMs` is null. Heal is disabled (maxAttempts: 0)
  * so only manually-sent RESETs trigger new offers.
  */
 function startHubWithDelayedAck(srv, t, { ackDelayMs = 300 } = {}) {
@@ -95,10 +96,13 @@ function startHubWithDelayedAck(srv, t, { ackDelayMs = 300 } = {}) {
   })
   const send = registry.send.bind(registry)
   let firstAck = true
+  let heldAck
   registry.send = (nodeId, type, data, opts) => {
     if (type === HUB_TO_NODE.E2E_ACK && firstAck) {
       firstAck = false
-      setTimeout(() => send(nodeId, type, data, opts), ackDelayMs)
+      const deliver = () => send(nodeId, type, data, opts)
+      if (ackDelayMs === null) heldAck = deliver
+      else setTimeout(deliver, ackDelayMs)
       return true
     }
     return send(nodeId, type, data, opts)
@@ -111,6 +115,12 @@ function startHubWithDelayedAck(srv, t, { ackDelayMs = 300 } = {}) {
   })
   registry.attachRelay(link)
   const hub = { registry, link, logs, stopped: false, established: 0 }
+  hub.hasHeldAck = () => heldAck !== undefined
+  hub.releaseHeldAck = () => {
+    const deliver = heldAck
+    heldAck = undefined
+    return deliver()
+  }
   registry.on('e2eEstablished', () => { hub.established += 1 })
   hub.stop = async () => { hub.stopped = true; registry.dispose(); await sleep(100) }
   hub.reset = (nodeId) => registry.send(nodeId, HUB_TO_NODE.ERROR, { code: ERROR_CODE.E2E_RESET, message: 'test' })
@@ -170,9 +180,7 @@ test('S56-stale-ack: delayed ACK for offer1 arrives while offer2 is in flight �
 // → !matchOffer warn + discard, not fatal
 // ─────────────────────────────────────────────────────────────────────────────
 // Construction:
-//   t=0ms:   node online, offer1 sent; hub delays ACK#1 by 300ms
-//   t=200ms: inject forged ACK with correct nonce but wrong keypair while offer1 is
-//            still in-flight (ackTimeout=5000ms so offer1 hasn't timed out)
+//   The hub holds the real ACK until the node has handled the test fixture.
 //   → handleE2EAck: e2eOffer=offer1 (in-flight!)
 //     current-offer check: nonce matches BUT verifyExchange fails (wrong pub/sig) → no match
 //     recentOffers search: same offer, same failure → no match
@@ -180,13 +188,13 @@ test('S56-stale-ack: delayed ACK for offer1 arrives while offer2 is in flight �
 // ─────────────────────────────────────────────────────────────────────────────────
 test('S56-forged-ack: forged ACK with correct nonce but wrong signature while offer in-flight → warn only, not fatal', async (t) => {
   const srv = await startRelay(t)
-  const hub = startHubWithDelayedAck(srv, t, { ackDelayMs: 300 })
+  const hub = startHubWithDelayedAck(srv, t, { ackDelayMs: null })
 
   // Node: long ACK timeout so offer1 is still in-flight when we inject
   const node = startNode(srv, 'node-forged', t, { ackTimeoutMs: 5000, retryBaseMs: 600_000 })
 
   // Wait for offer1 to be in-flight
-  await waitFor(() => node.tr.e2eOffer, 'offer in-flight', 3000)
+  await waitFor(() => node.tr.e2eOffer && hub.hasHeldAck(), 'offer in-flight and real ACK held')
   const correctNonce = node.tr.e2eOffer.nonce
   assert.ok(correctNonce, 'has in-flight offer nonce')
 
@@ -205,19 +213,18 @@ test('S56-forged-ack: forged ACK with correct nonce but wrong signature while of
   })
 
   // Wait for the forged ACK to be processed
-  await sleep(300)
+  const forgedError = await waitFor(() => node.rec.errors.find((e) => e.includes('签名验证失败')), 'invalid ACK discarded')
 
   // ── Assertions ──
   // The !matchOffer branch MUST have been hit: error message contains "签名验证失败"
-  const forgedError = node.rec.errors.find((e) => e.includes('签名验证失败'))
   assert.ok(forgedError, `forged ACK error should be present, got: ${JSON.stringify(node.rec.errors)}`)
+  assert.equal(hub.releaseHeldAck(), true)
+  await waitFor(() => node.tr.e2e, 'session established after the real ACK')
 
   // No fatal, node still running
   assert.equal(node.tr.stopped, false, 'node is still running')
   assert.equal(node.rec.fatals.length, 0, `no fatal events: ${JSON.stringify(node.rec.fatals)}`)
 
-  // Offer may have been consumed by real ACK arriving; just assert no fatal and error hit
-  // (the real ACK fires at ~300ms after forged ACK at ~200ms; offer clears on success)
 
   // No error mentions hub-identity
   for (const err of node.rec.errors) {
