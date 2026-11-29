@@ -1,5 +1,6 @@
 // P2 Webhook store 测试
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,15 +9,14 @@ import { createWebhookStore, generateWebhookToken } from '../src/http/webhook-st
 
 function fakeRegistry(online = true) {
   const turns = []
-  return {
+  return Object.assign(new EventEmitter(), {
     turns,
     getNode: (nodeId) => online ? { nodeId } : undefined,
-    startBotTurn: (nodeId, botId, text) => {
-      const exchangeId = `ex_${turns.length}`
+    startBotTurn: (nodeId, botId, text, { exchangeId = `ex_${turns.length}` } = {}) => {
       turns.push({ nodeId, botId, text, exchangeId })
       return { ok: true, exchangeId }
     },
-  }
+  })
 }
 
 function store(opts = {}) {
@@ -120,4 +120,31 @@ test('常量时间比较：不同长度 token 不崩溃', () => {
   s.create({ nodeId: 'n1', botId: 'b1' })
   assert.equal(s.fire('', 'hi').ok, false)
   assert.equal(s.fire('a'.repeat(1000), 'hi').ok, false)
+})
+
+test('one request keeps its exchange and final response across hub restarts', (t) => {
+  const { s, dir, registry } = store()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { token } = s.create({ nodeId: 'n1', botId: 'b1' })
+  const original = s.fire(token, 'payload', 'request-1')
+  assert.equal(original.ok, true)
+  assert.deepEqual(s.fire(token, 'payload', 'request-1'), original)
+  assert.equal(s.fire(token, 'different input', 'request-1').error, 'webhook-request-conflict')
+  assert.equal(registry.turns.length, 1)
+  s.dispose()
+
+  const rejoined = fakeRegistry()
+  const resumed = createWebhookStore({ stateDir: dir, registry: rejoined })
+  assert.deepEqual(resumed.status(original.exchangeId), { state: 'running' })
+  rejoined.emit('botTurnResult', { nodeId: 'other', remoteBotId: 'b1', exchangeId: original.exchangeId, ok: true, text: 'wrong' })
+  assert.deepEqual(resumed.status(original.exchangeId), { state: 'running' })
+  rejoined.emit('botTurnResult', { nodeId: 'n1', remoteBotId: 'b1', exchangeId: original.exchangeId, ok: true, text: 'final' })
+  resumed.dispose()
+
+  const final = createWebhookStore({ stateDir: dir, registry: rejoined })
+  t.after(() => final.dispose())
+  assert.deepEqual(final.status(original.exchangeId), { state: 'done', text: 'final' })
+  assert.deepEqual(final.fire(token, 'payload', 'request-1'), original)
+  assert.equal(rejoined.turns.length, 0)
+  assert.equal(final.list()[0].fireCount, 1)
 })

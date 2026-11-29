@@ -686,7 +686,7 @@ export function registerUiRoutes({
       const url = new URL(req.url ?? '/', 'http://localhost')
       const exchangeId = (url.searchParams.get('exchangeId') ?? '').trim()
       if (exchangeId === '') return writeJson(res, 400, { ok: false, error: 'bot-turn-exchangeId-missing' })
-      const st = registry.botTurnStatus(exchangeId)
+      const st = webhookStore?.status(exchangeId) ?? registry.botTurnStatus(exchangeId)
       return writeJson(res, 200, { ok: true, ...st })
     }
     if (req.method !== 'POST') return writeJson(res, 405, { error: 'method' })
@@ -1917,27 +1917,32 @@ export function registerUiRoutes({
   // POST /api/ai-cluster/ui/webhook/:token        触发 webhook（外部调用，无 guard）
   // GET  /api/ai-cluster/ui/webhooks             列出全部 webhook（面板，requireAuth）
   // POST /api/ai-cluster/ui/webhooks             创建 webhook（面板，requireAuth）
-  // POST /api/ai-cluster/ui/webhooks/:id/delete  删除 webhook（面板，requireAuth）
+  // POST /api/ai-cluster/ui/webhooks/delete      删除 webhook（面板，requireAuth）
   //
   // 触发路由不走 guard（外部 curl/服务可以不带 DSH cookie），
   // 安全由 token 自身保证（32 字符 url-safe 随机，常量时间比较）。
   if (webhookStore !== null) {
     // 触发端点：外部入站，不要求同源
     for (const prefix of [UI_API_PREFIX, LEGACY_UI_API_PREFIX]) {
-      const fireBase = `${prefix}/webhook/`
+      const fireBase = `${prefix}/webhook`
       try {
         disposers.push(ctx.webServer.register({
           kind: 'prefix',
           path: fireBase,
           handler: async (req, res) => {
             if (req.method !== 'POST') return writeJson(res, 405, { error: 'method' })
-            const token = decodeURIComponent((req.url ?? '').slice(fireBase.length).split('?')[0])
+            const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
+            if (!pathname.startsWith(`${fireBase}/`)) return writeJson(res, 404, { error: 'not-found' })
+            const token = pathname.slice(fireBase.length + 1)
+            if (!/^[A-Za-z0-9_-]{32}$/.test(token)) return writeJson(res, 401, { ok: false, error: 'webhook-token-invalid' })
             const body = await readJson(req)
             const text = typeof body?.text === 'string' ? body.text : ''
-            const result = webhookStore.fire(token, text)
+            const result = webhookStore.fire(token, text, body?.requestId)
             if (result.ok) return writeJson(res, 200, result)
             const status = result.error === 'webhook-token-invalid' ? 401
-              : result.error === 'webhook-node-offline' ? 503 : 400
+              : result.error === 'webhook-request-conflict' ? 409
+              : result.error === 'webhook-run-limit-reached' ? 429
+              : ['webhook-node-offline', 'webhook-state-unavailable', 'node-offline'].includes(result.error) ? 503 : 400
             return writeJson(res, status, result)
           },
         }))
@@ -1957,33 +1962,18 @@ export function registerUiRoutes({
       const body = await readJson(req)
       if (!body) return writeJson(res, 400, { ok: false, error: 'bad-body' })
       const result = webhookStore.create({ nodeId: body.nodeId, botId: body.botId, name: body.name })
-      if (result.error) return writeJson(res, 400, { ok: false, error: result.error })
+      if (result.error) return writeJson(res, result.error === 'webhook-state-unavailable' ? 503 : 400, { ok: false, error: result.error })
       return writeJson(res, 200, { ok: true, ...result })
     }, true)
 
-    // 删除端点：/webhooks/<id>/delete（避免 DELETE 方法跨浏览器问题）
-    for (const prefix of [UI_API_PREFIX, LEGACY_UI_API_PREFIX]) {
-      const deleteBase = `${prefix}/webhooks/`
-      try {
-        disposers.push(ctx.webServer.register({
-          kind: 'prefix',
-          path: deleteBase,
-          handler: async (req, res) => {
-            const guard = guardRequest.bind(null, true)
-            if (!guard(req, res, deleteBase)) return
-            if (req.method !== 'POST') return writeJson(res, 405, { error: 'method' })
-            const id = decodeURIComponent((req.url ?? '').slice(deleteBase.length).split('/')[0])
-            if (!id) return writeJson(res, 400, { ok: false, error: 'webhook-id-missing' })
-            const removed = webhookStore.remove(id)
-            return writeJson(res, 200, { ok: removed, ...(removed ? {} : { error: 'webhook-not-found' }) })
-          },
-        }))
-        registeredCount += 1
-      } catch (err) {
-        failedCount += 1
-        log('error', 'webhook delete route registration failed', { error: shortMessage(err) })
-      }
-    }
+    routeBoth('/webhooks/delete', async (req, res) => {
+      if (req.method !== 'POST') return writeJson(res, 405, { error: 'method' })
+      const body = await readJson(req)
+      const id = typeof body?.id === 'string' ? body.id.trim() : ''
+      if (!id) return writeJson(res, 400, { ok: false, error: 'webhook-id-missing' })
+      const removed = webhookStore.remove(id)
+      return writeJson(res, 200, { ok: removed, ...(removed ? {} : { error: 'webhook-not-found' }) })
+    }, true)
   }
 
   // 注册结果汇总。**必须打** —— 路由注册失败是静默致命的（面板只看到 404/401，

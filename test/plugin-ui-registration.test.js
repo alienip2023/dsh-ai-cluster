@@ -56,8 +56,11 @@ test('one apply registers every UI route once under both prefixes, no errors', (
     const legacy = paths.filter((p) => p.startsWith(OLD + '/')).map((p) => p.slice(OLD.length))
     assert.ok(fresh.length >= 30, `canonical prefix registered (${fresh.length})`)
     assert.deepEqual([...legacy].sort(), [...fresh].sort(), 'both prefixes serve the same set')
-    for (const p of ['/overview', '/nodes', '/tasks', '/config', '/models', '/bots', '/memory']) {
+    for (const p of ['/overview', '/nodes', '/tasks', '/config', '/models', '/bots', '/memory', '/webhooks', '/webhooks/delete']) {
       assert.ok(fresh.includes(p) && legacy.includes(p), `${p} on both prefixes`)
+    }
+    for (const prefix of [NEW, OLD]) {
+      assert.ok(f.exact.has(`prefix:${prefix}/webhook`), 'webhook trigger registration')
     }
   } finally {
     handles.dispose()
