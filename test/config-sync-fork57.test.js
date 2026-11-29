@@ -172,7 +172,7 @@ describe('B: validatePatchYaml agrees with the loader on structure the old scan 
   })
 
   test('B-push: a broken existing patch refuses the push and stays as it is — block entry then [], twice [], a second document, an entry after `...`, tab indentation', () => {
-    for (const [name, text, ok] of CASES.filter(([, , okay]) => !okay)) {
+    for (const [name, text] of CASES.filter(([, , okay]) => !okay)) {
       const h = makeHome()
       try {
         writeFileSync(h.patch, text)

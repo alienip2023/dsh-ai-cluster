@@ -205,7 +205,7 @@ test('AC-2 criterion 7: crash after accept recovers an in-flight ticket without 
   assert.ok(trace.includes('fsync:ledger.jsonl'))
   const memory = memoryFs(bytes)
   // Simulate operator removal of the verified stale lock from the dead child.
-  memory.fsOps.unlinkSync(path.join(config().ledgerDir, 'ledger.lock'))
+  memory.fsOps.unlinkSync(path.resolve(config().ledgerDir, 'ledger.lock'))
   const reopened = createTicketStore({ fsOps: memory.fsOps, dir: config().ledgerDir, sources: ['fake'] })
   t.after(() => reopened.close())
   const [ticket] = memory.rows()

@@ -7,6 +7,27 @@ const base = { nodeId: 'n1', remoteBotId: 'b1', requestId: 'r1' }
 const profile = { name: 'Scout', role: 'Research', color: 'blue', avatar: { shape: 'cat' } }
 const image = 'data:image/webp;base64,AAAA'
 
+test('preset catalog and preset-only changes survive the bot update wire', async () => {
+  assert.equal(protocol.validateBotUpdate({ ...base, listAgentPresets: true }).update?.listAgentPresets, true)
+  assert.equal(protocol.validateBotUpdate({ ...base, agentPreset: '' }).update?.agentPreset, '')
+  assert.equal(protocol.validateBotUpdate({ ...base, agentPreset: 42 }).ok, false)
+  const calls = []
+  const replies = []
+  await handleBotUpdateFrame({
+    frame: { id: 'f1' }, data: { ...base, listAgentPresets: true },
+    ctx: { get: () => async spec => {
+      calls.push(spec)
+      return { ok: true, agentPreset: 'node-only', agentPresets: [{ id: 'node-only', name: 'Node preset', document: 'not returned' }] }
+    } },
+    send: (type, frame) => replies.push(frame),
+    sendError: (id, error) => assert.fail(error),
+  })
+  assert.equal(calls[0].listAgentPresets, true)
+  const { result } = protocol.validateBotUpdateResult(replies[0])
+  assert.equal(result.agentPreset, 'node-only')
+  assert.deepEqual(result.agentPresets, [{ id: 'node-only', name: 'Node preset' }])
+})
+
 test('profile-only updates survive validation and normalise bounded strings', () => {
   const r = protocol.validateBotUpdate({ ...base, ...profile, name: ` ${'n'.repeat(41)} `, role: ` ${'r'.repeat(25)} `, color: ' blue ', sectionId: 'hub-only' })
   assert.equal(r.ok, true)

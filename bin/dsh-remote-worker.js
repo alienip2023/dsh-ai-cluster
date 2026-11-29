@@ -33,5 +33,5 @@ const dispose = applyWorker(ctx, config)
 // Keep the process alive for daemon mode.
 const keepAlive = setInterval(() => {}, 60000)
 
-process.on('SIGTERM', () => { try { dispose() } catch {} clearInterval(keepAlive); process.exit(0) })
-process.on('SIGINT', () => { try { dispose() } catch {} clearInterval(keepAlive); process.exit(0) })
+process.on('SIGTERM', () => { try { dispose() } catch { /* Still stop when disposal fails during shutdown. */ } clearInterval(keepAlive); process.exit(0) })
+process.on('SIGINT', () => { try { dispose() } catch { /* Still stop when disposal fails during shutdown. */ } clearInterval(keepAlive); process.exit(0) })

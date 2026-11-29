@@ -50,7 +50,11 @@ async function request(routes, pathname, { method = 'GET', headers = {}, query =
   return out
 }
 
-const stripAt = (r) => { const { at, ...rest } = r.body ?? {}; return { ...r, body: rest } }
+const stripAt = (r) => {
+  const body = { ...r.body }
+  delete body.at
+  return { ...r, body }
+}
 
 for (const { name, screen, reason } of screens) {
   const expected = { ok: false, code: 'not-available', screen, reason }

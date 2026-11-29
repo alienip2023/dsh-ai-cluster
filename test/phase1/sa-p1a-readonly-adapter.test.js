@@ -33,7 +33,6 @@ function rig(opts = {}) {
     end: (...a) => { calls.end++; return real.end(...a) },
     markInterrupted: (...a) => { calls.interrupt++; return real.markInterrupted(...a) },
   }
-  const decide = opts.decide ?? (async () => null)
   const realDecide = opts.realDecide
   const audit = []
   const logs = []

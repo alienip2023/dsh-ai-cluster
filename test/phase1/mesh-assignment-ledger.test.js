@@ -89,7 +89,10 @@ test('LEDGER-PRUNE-KEEPS', (t) => {
   assert.deepEqual(pruning, [1])
   assert.ok(!registry.tasks.has('old'))
   assert.ok(!rec.tasks.has('old'))
-  assert.deepEqual(ledger.list().map(({ at, ...row }) => row), [
+  assert.deepEqual(ledger.list().map(({ ...row }) => {
+    delete row.at
+    return row
+  }), [
     { taskId: 'old', nodeId, status: 'completed', startedAt: 0, endedAt },
   ])
 })

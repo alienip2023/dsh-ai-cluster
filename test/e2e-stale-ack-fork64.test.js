@@ -192,12 +192,6 @@ test('S56-forged-ack: forged ACK with correct nonce but wrong signature while of
 
   // Forge an ACK with the CORRECT nonce but a WRONG keypair (sig will fail verifyExchange)
   const wrongEph = await generateEphemeral()
-  const forgedAck = encodeFrame(envelope(HUB_TO_NODE.E2E_ACK, {
-    nonce: correctNonce,
-    pub: wrongEph.publicKeyB64,
-    sig: 'invalid-signature-that-will-fail-verification',
-    at: Date.now(),
-  }))
 
   // Inject the forged ACK via registry.send so it reaches the node's client WebSocket.
   // hub.registry.send is the intercepted spy (delays first ACK); since firstAck is already

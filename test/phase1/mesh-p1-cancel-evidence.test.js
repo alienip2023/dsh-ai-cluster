@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { NodeRegistry } from '../../lib/hub/node-registry.js'
 import { registerUiRoutes, UI_API_PREFIX } from '../../lib/hub/ui-routes.js'
 import { taskView, STALL_HINT_MS } from '../../lib/hub/views.js'
-import { HUB_TO_NODE, NODE_TO_HUB, TASK_STATUS, validateTaskStart } from '../../lib/protocol.js'
+import { HUB_TO_NODE, NODE_TO_HUB, validateTaskStart } from '../../lib/protocol.js'
 
 const NOW = 5_000_000
 
@@ -26,7 +26,7 @@ function setup(t) {
     ctx: { webServer: { register: (r) => { captured.push(r); return () => {} } }, connection: undefined },
     registry, pulls: {}, log: () => {}, defaults: {}, config: { role: 'hub' },
   })
-  t.after(() => { for (const d of disposers) { try { d() } catch {} } })
+  t.after(() => { for (const d of disposers) { try { d() } catch { /* Continue disposing independent fixtures. */ } } })
   const call = async (route, method, body, query = '') => {
     const handler = captured.find((r) => r.path === `${UI_API_PREFIX}/${route}`)?.handler
     const out = { status: 0, body: null }
@@ -197,7 +197,7 @@ import { registerUiRoutes as registerPluginRoutes } from '../../lib/plugin/http/
 
 function makeEngine(t, { hold = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mp1-eng-'))
-  t.after(() => { try { fs.rmSync(root, { recursive: true, force: true }) } catch {} })
+  t.after(() => { try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* Best-effort removal of temporary fixtures. */ } })
   const workspace = path.join(root, 'ws'); fs.mkdirSync(workspace, { recursive: true })
   const frames = []; let runs = 0; let release
   const gate = new Promise((r) => { release = r })
@@ -274,7 +274,7 @@ test('MP1-C-6/A1.5 plugin route and public hub route agree (list/detail/cancel r
   const captured = []
   const disposers = registerPluginRoutes({ ctx: { webServer: { register: (r) => { captured.push(r); return () => {} } }, connection: undefined },
     registry, pulls: {}, log: () => {}, defaults: {}, config: { role: 'hub' } })
-  t.after(() => { for (const d of disposers ?? []) { try { d() } catch {} } })
+  t.after(() => { for (const d of disposers ?? []) { try { d() } catch { /* Continue disposing independent fixtures. */ } } })
   const pcall = async (prefix, route, method, body, query = '') => {
     const handler = captured.find((r) => r.path === `${prefix}/${route}`)?.handler
     assert.ok(handler, `plugin route ${prefix}/${route}`)

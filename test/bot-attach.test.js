@@ -3,7 +3,6 @@
 // real AC functions: both validators, both dispatchers, the real handler, the real E2E session and the real transport.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import http from 'node:http'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -440,7 +439,7 @@ test('BA-audit-1: while an attachment turn is in flight, the turns behind it sta
   const wire = []
   const viaPeer = []
   const conn = { closed: false, send: (text) => { wire.push(JSON.parse(text).t); return true }, ping() {}, destroy() {} }
-  registry.nodes.set('n1', { nodeId: 'n1', online: true, conn, tasks: new Map(), hello: { nodeId: 'n1' } })
+  registry.nodes.set('n1', { nodeId: 'n1', online: true, conn, e2e: sessionPair().sHub, tasks: new Map(), hello: { nodeId: 'n1' } })
   registry.peerRouter = { send: (_nodeId, type) => { viaPeer.push(type); return true } }
   const plain = { nodeId: 'n1', remoteBotId: 'b1', exchangeId: 'e', text: 'x' }
   assert.equal(registry.send('n1', 'bot/turn', plain), true)

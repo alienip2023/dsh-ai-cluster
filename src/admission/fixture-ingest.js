@@ -31,7 +31,7 @@ function hasForbiddenKey(value, depth = 0) {
 const result = (outcome, extra = {}) => ({ outcome, ...extra, provenance: PROVENANCE })
 
 export function createFixtureIngest({
-  enabled, sources, policy, target, store, now, audit, log, limits, generation = 1,
+  enabled, sources, policy, target, store, now, audit, limits, generation = 1,
   decide = decideAuthorization,
 } = {}) {
   if (enabled !== true) return null
@@ -60,7 +60,7 @@ export function createFixtureIngest({
   let lastEventAt = null
   let storeCode = null
 
-  const notify = (sink, ...args) => { try { sink?.(...args) } catch {} }
+  const notify = (sink, ...args) => { try { sink?.(...args) } catch { /* Fixture observer failures do not affect ingest. */ } }
   const stamp = () => {
     try { return typeof now === 'function' ? new Date(now()).toISOString() : null } catch { return null }
   }

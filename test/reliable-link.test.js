@@ -80,6 +80,27 @@ test('REL-2 a resend (ack lost) is acked again and never handled twice', async (
   assert.equal(n.wire.filter(w => w.type === REL_ACK && w.data.rid === 'r1').length, 2)
 })
 
+test('REL retries a failed receipt write before acknowledging and retains the receipt after restart', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rel-receipt-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const blocked = join(dir, 'blocked')
+  const file = join(blocked, 'reliable.json')
+  writeFileSync(blocked, '')
+  const n = net()
+  const hub = n.node('hub', { file })
+  const frame = { rid: 'receipt-retry', type: 'test/echo', data: {} }
+  const receive = link => link.receive('n11', REL_FRAME, frame)
+  assert.equal(await receive(hub.link), 'failed')
+  assert.equal(await receive(hub.link), 'failed')
+  assert.equal(n.wire.length, 0)
+  assert.equal(hub.handled.length, 1)
+  renameSync(blocked, join(dir, 'former-blocker'))
+  assert.equal(await receive(hub.link), 'delivered')
+  assert.equal(await receive(n.node('hub', { file }).link), 'duplicate')
+  assert.equal(hub.handled.length, 1)
+  assert.equal(n.wire.filter(w => w.type === REL_ACK).length, 2)
+})
+
 test('REL-3 a handler that fails is not acked; the message is sent again after its backoff and handled then', async () => {
   const n = net()
   let fail = true

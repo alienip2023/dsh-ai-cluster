@@ -270,7 +270,7 @@ test('1A4-legacy one-time: after schema:2 upgrade, same payload → shouldRestar
   const noRestart = () => {}
   const payload = { providers: [{ id: 'p1', baseURL: 'https://api.test.com/v1', apiKey: 'sk-1', apiKeyEnv: 'P1_KEY', models: [] }] }
   try {
-    const send = (type, data) => {}
+    const send = () => {}
     // First push: writes schema:2 to state
     handleConfigPush({ data: { revision: 1, ...payload }, dshHome, profileDir, e2e: true, wasEncrypted: true, send, _restartFn: noRestart })
     // Second push: schema:2 present, same fingerprint → should NOT restart
@@ -291,7 +291,7 @@ test('1A4-apikey: only apiKey value changes (apiKeyEnv unchanged) → shouldRest
   mkdirSync(profileDir, { recursive: true })
   const noRestart = () => {}
   try {
-    const send = (type, data) => {}
+    const send = () => {}
     // First push: establish baseline
     handleConfigPush({
       data: { revision: 1, providers: [{ id: 'p1', baseURL: 'https://api.test.com/v1', apiKey: 'sk-original', apiKeyEnv: 'P1_KEY', models: [] }] },

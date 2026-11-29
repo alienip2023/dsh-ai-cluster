@@ -327,6 +327,8 @@ test('startWorker provides remote-agent:node-policy with roots to ctx', async ()
     nodeId: 'n1',
     roots: [dir],
     stateDir: dir,
+    peerListenHost: '127.0.0.1',
+    peerListenPort: 0,
   })
   // Cordis effect() runs synchronously; provide() is called during startWorker
   assert.ok('remote-agent:node-policy' in provided, 'remote-agent:node-policy must be provided to ctx')

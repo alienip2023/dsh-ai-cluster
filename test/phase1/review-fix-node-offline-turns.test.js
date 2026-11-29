@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { apply } from '../../lib/index.js'
 import { PROTOCOL_VERSION } from '../../lib/protocol.js'
+import { createSession, generateEphemeral } from '../../lib/e2e.js'
 
 function boot() {
   const services = new Map()
@@ -27,6 +28,12 @@ function hello(registry, nodeId) {
   registry.ingestHello({
     helloData: { nodeId, protocol: PROTOCOL_VERSION, os: 'linux', hostname: 'h-' + nodeId, nonce: '', time: Date.now() },
     conn: { send() {}, close() {} }, transport: 'direct', pending: undefined,
+  })
+  const hubKey = generateEphemeral()
+  const nodeKey = generateEphemeral()
+  registry.nodes.get(nodeId).e2e = createSession({
+    role: 'hub', ownPrivB64: hubKey.privateKeyB64, peerPubB64: nodeKey.publicKeyB64,
+    nodePubB64: nodeKey.publicKeyB64, hubPubB64: hubKey.publicKeyB64,
   })
 }
 

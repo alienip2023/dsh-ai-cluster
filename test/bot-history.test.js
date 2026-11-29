@@ -76,7 +76,6 @@ test('5. BOT_HISTORY is in E2E_REQUIRED_TYPES (same level as BOT_CREATE)', () =>
 })
 
 import { NodeRegistry } from '../lib/hub/node-registry.js'
-import { withIngest } from '../lib/hub/registry-ingest.js'
 import { isE2ERequired } from '../lib/node/transport.js'
 
 // ── 6. real node dispatch via handleBotHistoryFrame directly ───────────────────
@@ -143,7 +142,7 @@ test('8. handleBotHistoryFrame forwards cursor unchanged to receiver', async () 
   const registry = new NodeRegistry({ log() {}, relay })
   registry.nodes.set('n1', { nodeId: 'n1', online: true, lastSeen: 0, e2e: fakeE2E() })
   const capturedCursors = []
-  const { replies, specs } = await hop(
+  const { specs } = await hop(
     'n1',
     { cursor: { part: 3 } },
     async (spec) => { capturedCursors.push(spec.cursor); return { ok: true, sessionId: 'session-abc', items: [], cursor: null } }

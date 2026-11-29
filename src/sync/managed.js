@@ -23,7 +23,6 @@ export class ConfigSyncError extends Error {
 }
 
 const REF_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
-const ENTRY_ID = /^[A-Za-z0-9._-]+$/
 const MAX_TIMER_DELAY_MS = 2147483647
 const MAX_KEY_LENGTH = 4096
 
@@ -232,6 +231,8 @@ export function validatePlugins(plugins) {
       const path = `plugins[${i}].credentialRefs[${j}]`
       if (!isPlain(r) || typeof r.ref !== 'string' || !REF_NAME.test(r.ref) || !spec.refs.includes(r.ref)) throw new ConfigSyncError('plugin-config-invalid', `${path}.ref`)
       // 控制字符（尤其换行）会让 credentials.yaml 多出一行 → 注入。
+      // Control characters are forbidden in synchronized credentials.
+      // eslint-disable-next-line no-control-regex
       if (typeof r.apiKey !== 'string' || r.apiKey === '' || r.apiKey.length > MAX_KEY_LENGTH || /[\u0000-\u001f\u007f]/.test(r.apiKey)) throw new ConfigSyncError('plugin-config-invalid', `${path}.apiKey`)
       return { ref: r.ref, apiKey: r.apiKey }
     })
@@ -343,7 +344,7 @@ const EMPTY_FLOW = /^\[\s*\]\s*(#.*)?$/
 // 一个顶层条目的头一行必须像 YAML 映射（loader：每个条目必须是 mapping）：
 //   `- key: …`、`- "key": …`、`- {…}`、`-` 单独成行（映射在下面缩进行）、`- &anchor` / `- !tag` / `- <<: *x`。
 // 纯标量（`- foo`、`- "str"`）不是映射 → 拒收。
-const ENTRY_HEAD = /^-(?:\s*|\s+(?:\{.*|[&!*].*|<<:.*|"(?:[^"\\]|\\.)*"\s*:(?:\s.*)?|'[^']*'\s*:(?:\s.*)?|[^\s:#"'\[\]{}&!*|>-][^:#]*:(?:\s.*)?))\s*(#.*)?$/
+const ENTRY_HEAD = /^-(?:\s*|\s+(?:\{.*|[&!*].*|<<:.*|"(?:[^"\\]|\\.)*"\s*:(?:\s.*)?|'[^']*'\s*:(?:\s.*)?|[^\s:#"'[\]{}&!*|>-][^:#]*:(?:\s.*)?))\s*(#.*)?$/
 
 /**
  * 词法状态（跨行）：引号标量可以折行（YAML 双引号 / 单引号标量的行尾没有闭合引号，下一行续写；`\` 续行同理），
@@ -480,7 +481,7 @@ function scanPatch(raw) {
     // 词法：跳过缩进和 `- ` 前缀，从标量起始位置开始扫（块标量头的「父」缩进 = 键所在列，没有键就是最后一个 `- ` 的列）。
     const prefix = /^[ \t]*(?:[-?][ \t]+)*/.exec(line)[0]
     const lastDash = Math.max(prefix.lastIndexOf('-'), prefix.lastIndexOf('?'))
-    const keyed = /^[^\s#"'\[\]{},|>!&*][^#]*?:(\s|$)|^"(?:[^"\\]|\\.)*"\s*:(\s|$)|^'[^']*'\s*:(\s|$)/.test(line.slice(prefix.length))
+    const keyed = /^[^\s#"'[\]{},|>!&*][^#]*?:(\s|$)|^"(?:[^"\\]|\\.)*"\s*:(\s|$)|^'[^']*'\s*:(\s|$)/.test(line.slice(prefix.length))
     const parent = keyed || lastDash < 0 ? prefix.length : lastDash
     const r = lexLine(line, prefix.length, true, lex, i + 1, parent)
     lex.carry = r.atStart

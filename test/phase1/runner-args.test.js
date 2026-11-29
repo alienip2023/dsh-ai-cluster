@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
 import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -58,6 +60,20 @@ function fakeDsh(t, output, exitCode = 0) {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const bin = path.join(dir, 'dsh')
   const calls = path.join(dir, 'calls')
+  if (process.platform === 'win32') {
+    fs.writeFileSync(bin, '')
+    const realExec = childProcess.execFileSync
+    const spy = t.mock.method(childProcess, 'execFileSync', (file, args, opts) => {
+      if (file !== bin) return realExec(file, args, opts)
+      assert.deepEqual(args, ['--version'])
+      fs.appendFileSync(calls, 'version\n')
+      if (exitCode !== 0) throw Object.assign(new Error('probe failed'), { stdout: Buffer.from(output) })
+      return Buffer.from(output)
+    })
+    syncBuiltinESMExports()
+    t.after(() => { spy.mock.restore(); syncBuiltinESMExports() })
+    return { bin, calls }
+  }
   const shellQuote = (value) => `'${value.replace(/'/g, "'\\''")}'`
   fs.writeFileSync(bin, `#!/bin/sh
 [ "$#" -eq 1 ] && [ "$1" = '--version' ] || exit 99

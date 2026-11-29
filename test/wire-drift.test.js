@@ -10,12 +10,15 @@ import * as lib from '../lib/protocol.js'
 import * as wire from '../src/wire/index.js'
 import * as transport from '../lib/node/transport.js'
 import * as libWs from '../lib/ws.js'
+import * as srcCaps from '../src/caps/node-caps.js'
+import * as builtCaps from '../lib/plugin/caps/node-caps.js'
 
 /** Names that exist on one side only on purpose, with the reason and where the other side keeps them. */
 const ONLY_IN_LIB = {
   BOT_ACTION_CAP: 'capability flags live in src/caps (the plugin graph) and in lib/protocol.js for the lib roles',
   BOT_MEMORY_UPDATE_CAP: 'capability flags: see BOT_ACTION_CAP',
   BOT_PROFILE_UPDATE_CAP: 'capability flags: see BOT_ACTION_CAP',
+  BOT_AGENT_PRESET_CAP: 'capability flags: see BOT_ACTION_CAP',
   BOT_TURN_MODE_CAP: 'capability flags: see BOT_ACTION_CAP',
   HUB_CAPS: 'capability flags: see BOT_ACTION_CAP',
   TASK_SYNC_PAGES_CAP: 'capability flags: see BOT_ACTION_CAP',
@@ -42,6 +45,10 @@ const ONLY_IN_WIRE_LIVE_ELSEWHERE = {
 const DIFFERENT_ON_PURPOSE = { ERROR_CODE: { onlyInWire: ['ACL_DENIED'] } }
 
 const same = (a, b) => (typeof a === 'function' ? a.toString() === b.toString() : JSON.stringify(a) === JSON.stringify(b))
+
+test('Agent preset capability agrees across node implementations', () => {
+  for (const caps of [lib, srcCaps, builtCaps]) assert.equal(caps.BOT_AGENT_PRESET_CAP, 'bot-agent-preset/1')
+})
 
 test('DRIFT-1: every name exported by lib/protocol.js exists in src/wire, except the documented ones', () => {
   const missing = Object.keys(lib).filter((k) => !(k in wire) && !(k in ONLY_IN_LIB))

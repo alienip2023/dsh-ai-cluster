@@ -100,7 +100,7 @@ describe('P1b-1 plugins[]: replaceManagedEntry on a real patch file', () => {
     assert.equal(result.ok, true)
     const cred = readFileSync(home.cred, 'utf-8')
     assert.match(cred, new RegExp(`\\n {2}DEEPSEEK_API_KEY: ${KEY}\\n`))
-    assert.equal((statSync(home.cred).mode & 0o777), 0o600)
+    if (process.platform !== 'win32') assert.equal(statSync(home.cred).mode & 0o777, 0o600)
     assert.equal(readFileSync(home.patch, 'utf-8').includes(KEY), false, 'plaintext key must not be in the patch')
     assert.equal(readFileSync(home.state, 'utf-8').includes(KEY), false, 'plaintext key must not be in the state file')
   })
@@ -312,7 +312,7 @@ describe('P1b-1 write-then-verify: a bad write restores the snapshot', () => {
     assert.equal(readFileSync(home.patch, 'utf-8'), patchBefore)
   })
 
-  test('P1b1-rollback-real-fs: patch directory made read-only → the real write fails → credentials restored', { skip: process.getuid?.() === 0 }, () => {
+  test('P1b1-rollback-real-fs: patch directory made read-only → the real write fails → credentials restored', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
     const credBefore = readFileSync(home.cred, 'utf-8')
     chmodSync(home.profileDir, 0o555)
     try {

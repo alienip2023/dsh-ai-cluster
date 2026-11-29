@@ -88,15 +88,23 @@ describe('R3: credentials are created with 0600', () => {
   test('P1b1b-mode-at-create: the key file is 0600 even when chmod is unavailable (the file is created with the mode, not fixed afterwards)', () => {
     const home = makeHome()
     const realChmod = fs.chmodSync
+    const realWrite = fs.writeFileSync
+    const writeModes = []
     const oldUmask = process.umask(0o022)
     fs.chmodSync = () => {}
+    fs.writeFileSync = (file, data, options) => {
+      if (String(file).startsWith(home.cred)) writeModes.push(options?.mode)
+      return realWrite(file, data, options)
+    }
     syncBuiltinESMExports()
     try {
       const { result } = push(home, v2(1))
       assert.equal(result.ok, true)
-      assert.equal(statSync(home.cred).mode & 0o777, 0o600, 'with a 022 umask a default-mode create would leave 0644 here')
+      assert.deepEqual(writeModes, [0o600])
+      if (process.platform !== 'win32') assert.equal(statSync(home.cred).mode & 0o777, 0o600)
     } finally {
       fs.chmodSync = realChmod
+      fs.writeFileSync = realWrite
       syncBuiltinESMExports()
       process.umask(oldUmask)
       rmSync(home.base, { recursive: true, force: true })
@@ -132,7 +140,7 @@ describe('R4: a hand-written entry is not the hub\'s to delete', () => {
     assert.equal(readFileSync(home.patch, 'utf-8').includes('reasoningEffort: low'), false)
     const saved = join(home.bak, 'adopted-llm-deepseek.yml')
     assert.equal(readFileSync(saved, 'utf-8'), '- id: llm-deepseek\n  name: "@deepseek-ai/dsh-llm-deepseek-api-key"\n  config:\n    reasoningEffort: low\n')
-    assert.equal(statSync(saved).mode & 0o777, 0o600)
+    if (process.platform !== 'win32') assert.equal(statSync(saved).mode & 0o777, 0o600)
     assert.deepEqual(JSON.parse(readFileSync(home.state, 'utf-8')).ownedEntries, [], 'an adopted entry is not owned')
   })
 

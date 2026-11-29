@@ -5,7 +5,7 @@ export class Client {
   }
   on(ev, fn) { this._handlers[ev] = fn; return this }
   once(ev, fn) { this._handlers[ev] = fn; return this }
-  connect(opts) {
+  connect() {
     // Simulate successful connection after a tiny delay
     setTimeout(() => {
       if (this._handlers.ready) this._handlers.ready()

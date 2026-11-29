@@ -143,7 +143,11 @@ async function start(opts) {
   const token = existsSync(tokenFile) ? readFileSync(tokenFile, 'utf8').trim() : randomBytes(18).toString('base64url')
   writeFileSync(tokenFile, token, { mode: 0o600 })
   const plan = planBench({ ...opts, root, dsBotDir, token })
-  writeFileSync(join(plan.dir, 'plan.json'), JSON.stringify({ ...plan, instances: plan.instances.map(({ packageJson, ...rest }) => ({ ...rest, ac: { ...rest.ac, token: rest.ac.token ? '***' : undefined, nodeToken: rest.ac.nodeToken ? '***' : undefined } })) }, null, 2))
+  writeFileSync(join(plan.dir, 'plan.json'), JSON.stringify({ ...plan, instances: plan.instances.map((instance) => {
+    const rest = { ...instance }
+    delete rest.packageJson
+    return { ...rest, ac: { ...rest.ac, token: rest.ac.token ? '***' : undefined, nodeToken: rest.ac.nodeToken ? '***' : undefined } }
+  }) }, null, 2))
 
   const mockPid = pidFile(plan.dir, 'mock')
   if (!alive(readPid(mockPid))) {

@@ -55,7 +55,8 @@ export function crc32(str) {
  * The `revision` field itself is excluded before hashing so the hash is content-only.
  */
 export function computeRevision(payload) {
-  const { revision: _r, ...rest } = payload ?? {}
+  const rest = { ...payload }
+  delete rest.revision
   // providers 是集合语义：按 id 排序后再哈希，顺序颠倒不应改变 revision。
   // 其余数组（如 models）保序。
   if (Array.isArray(rest.providers)) {
@@ -122,7 +123,7 @@ export function createConfigSync({ registry, source = null, log }) {
   function push(nodeId, payload, reason) {
     // The payload carries real API keys. NodeRegistry.send seals a frame only when the
     // node has an e2e session, and sends clear text otherwise, so no session → no send.
-    let sealed = false
+    let sealed
     try { sealed = typeof registry.hasE2E === 'function' && registry.hasE2E(nodeId) === true } catch { sealed = false }
     if (!sealed) {
       log('warn', 'config-sync: no e2e session, refuse to push (payload contains apiKey)', { nodeId, revision: payload.revision })
@@ -217,7 +218,7 @@ const PI_ENTRY = 'llm-pi-ai'
 
 const REF_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 /** 明文里没有特殊字符的 token 原样写（与旧行为一致）；其它一律 JSON 引号，防 YAML 注入。 */
-const fmtRefValue = (v) => (/^[A-Za-z0-9._~+\/=-]+$/.test(v) ? v : JSON.stringify(v))
+const fmtRefValue = (v) => (/^[A-Za-z0-9._~+/=-]+$/.test(v) ? v : JSON.stringify(v))
 
 /** 读取 JSON 文件，不存在或解析失败返回 null。 */
 function readJson(filePath) {
@@ -496,52 +497,6 @@ function buildPatchEntry(providers, defaultModel) {
 }
 
 /**
- * 简单 YAML 解析：只提取 version / refs / records 段。
- * credentials.yaml 格式固定，不做通用 YAML 解析。
- */
-function parseSimpleYaml(raw) {
-  const result = { version: 1, refs: {}, records: {} }
-  const lines = raw.split('\n')
-  let section = null
-  for (const line of lines) {
-    if (/^version:\s*(\d+)/.test(line)) {
-      result.version = parseInt(RegExp.$1, 10) || 1
-      continue
-    }
-    if (/^refs:\s*$/.test(line.trimEnd())) { section = 'refs'; continue }
-    if (/^records:\s*$/.test(line.trimEnd())) { section = 'records'; continue }
-    if (/^[A-Za-z]/.test(line) && !line.startsWith(' ') && !line.startsWith('#')) {
-      section = null
-      continue
-    }
-    if (section === 'refs' && /^\s{2,}([A-Za-z0-9_]+):\s*(.+)$/.test(line)) {
-      result.refs[RegExp.$1] = RegExp.$2.trim()
-    }
-  }
-  return result
-}
-
-/** 序列化 credentials YAML。 */
-function serializeCredentialsYaml(data) {
-  let yaml = `version: ${data.version || 1}\n`
-  if (data.refs && Object.keys(data.refs).length > 0) {
-    yaml += 'refs:\n'
-    for (const [k, v] of Object.entries(data.refs)) {
-      yaml += `  ${k}: ${v}\n`
-    }
-  }
-  if (data.records && Object.keys(data.records).length > 0) {
-    yaml += 'records:\n'
-    for (const [k, v] of Object.entries(data.records)) {
-      yaml += `  ${k}:\n`
-      // records 结构复杂，保留原始内容较安全，这里只简单输出
-      yaml += `    ${String(v)}\n`
-    }
-  }
-  return yaml
-}
-
-/**
  * 有任务在跑就推迟重启，排空后再发。重启本身仍由 restart 执行（生产里是
  * scheduleRestart），这里只决定时机：running() 返回 0 才发，否则每 waitMs 再看
  * 一次，并打一条日志说明在等。boundMs 只是告警线，不是放弃线：过了只 warn 一次，
@@ -554,7 +509,7 @@ export function drainRestart({ delayMs, restart, running, log, waitMs = 1000, bo
   let warnedAt = 0
   const pending = () => restart(delayMs, log)
   const tick = () => {
-    let left = 0
+    let left
     try { left = running() } catch { left = 0 }
     if (left <= 0) { pending(); return }
     const elapsed = now() - started
@@ -679,12 +634,11 @@ export function handleConfigPush({
   }
 
   // 4. 计算合并内容（全部在内存里；任何一步抛错都还没动文件）
-  let newCredsContent = ''
-  let newPatchContent = ''
+  let newCredsContent
+  let newPatchContent
   const payloadRefs = {}
-  let removedRefs = []
-  let ownedRefs = []
-  let removeEntries = []
+  let removedRefs
+  let ownedRefs
   const ownedEntries = []
   const adoptedEntries = []
   const adoptedStill = []
@@ -728,7 +682,7 @@ export function handleConfigPush({
     const writePi = providers.length > 0
     const wanted = [...(writePi ? [PI_ENTRY] : []), ...entryIds]
     const patchBefore = had.patch ? readFileSync(patchPath, 'utf-8') : ''
-    removeEntries = ownedEntriesOld.filter((id) => !wanted.includes(id))
+    const removeEntries = ownedEntriesOld.filter((id) => !wanted.includes(id))
     if (!writePi && !removeEntries.includes(PI_ENTRY)) {
       const piRange = findEntryRange(patchBefore, PI_ENTRY)
       if (piRange && isEmptyProvidersShell(piRange.lines.slice(piRange.start, piRange.end).join('\n'))) removeEntries.push(PI_ENTRY)

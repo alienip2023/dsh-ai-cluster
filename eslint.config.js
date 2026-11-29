@@ -20,6 +20,11 @@ export default [
   },
   js.configs.recommended,
   {
+    files: ['src/**/*.js', 'bin/**/*.mjs', 'dev/**/*.mjs', 'test/**/*.mjs'],
+    ignores: ['src/panel/**'],
+    languageOptions: { globals: { ...globals.node } },
+  },
+  {
     // 浏览器半边的源码（构建成 lib/client.js）：跑在浏览器里，不是 Node。
     files: ['src/panel/**/*.js'],
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: { ...globals.browser } },

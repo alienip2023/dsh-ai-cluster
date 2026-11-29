@@ -46,12 +46,12 @@ export function buildClient() {
 window.__ModuleLoader__.load({
   id: 'dsh-ai-cluster',
   factory(require) {
-    const React = require('react')
+    const reactRuntime = require('react')
 
 ${body}
 
     /* ── 装配 ── */
-    const core = createCore(React)
+    const core = createCore(reactRuntime)
     const data = createData(core)
     const fleet = createFleet(core)
     const team = createTeam(core)

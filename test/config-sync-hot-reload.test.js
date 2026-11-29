@@ -20,9 +20,13 @@ const NM = process.env.DSH_NODE_MODULES || '/tmp/dsh-asar/node_modules'
 const have = existsSync(join(NM, '@deepseek-ai/dsh-credentials-local/lib/index.js')) && existsSync(join(NM, '@deepseek-ai/cordis/lib/index.js'))
 
 describe('P1b.10 #1: credentials hot-reload with the real DSH credential provider', { skip: !have && `DSH install not found at ${NM}` }, () => {
-  let base, dshHome, profileDir, ctx, creds, restarts = 0
+  let base, dshHome, profileDir, mounted, creds, inherited
+  const credentialRef = 'DEEPSEEK_API_KEY'
 
   before(async () => {
+    // Use the allowlisted ref but isolate the fixture from the user's environment.
+    inherited = process.env[credentialRef]
+    delete process.env[credentialRef]
     const imp = (p) => import(pathToFileURL(join(NM, p)).href)
     const { Context } = await imp('@deepseek-ai/cordis/lib/index.js')
     const { LocalCredentialProvider } = await imp('@deepseek-ai/dsh-credentials-local/lib/index.js')
@@ -30,23 +34,30 @@ describe('P1b.10 #1: credentials hot-reload with the real DSH credential provide
     dshHome = join(base, '.dsh')
     profileDir = join(dshHome, 'profiles', 'web')
     mkdirSync(profileDir, { recursive: true })
-    ctx = new Context()
+    const ctx = new Context()
     // 文件在 provider 启动时还不存在：这正是「节点没有 DEEPSEEK_API_KEY」的真实起点。
-    ctx.plugin(LocalCredentialProvider, { path: join(dshHome, '.credentials.yaml'), dshHome, watch: true, debounceMs: 100 })
+    mounted = ctx.plugin(LocalCredentialProvider, { path: join(dshHome, '.credentials.yaml'), dshHome, watch: true, debounceMs: 100 })
     await new Promise((r) => setTimeout(r, 500))
     creds = ctx.get('credentials')
   })
-  after(() => { try { ctx?.stop?.() } catch { /* ignore */ } rmSync(base, { recursive: true, force: true }) })
+  after(async () => {
+    try {
+      await mounted?.dispose()
+    } finally {
+      if (inherited !== undefined) process.env[credentialRef] = inherited
+      if (base) rmSync(base, { recursive: true, force: true })
+    }
+  })
 
-  const plugin = (key) => ({ entryId: 'llm-deepseek', config: {}, credentialRefs: [{ ref: 'DEEPSEEK_API_KEY', apiKey: key }] })
+  const plugin = (key) => ({ entryId: 'llm-deepseek', config: {}, credentialRefs: [{ ref: credentialRef, apiKey: key }] })
   const push = (revision, key) => handleConfigPush({
     data: { schema: 2, revision, providers: [], plugins: key === null ? [] : [plugin(key)] },
-    dshHome, profileDir, send() {}, logger() {}, _restartFn: () => { restarts += 1 },
+    dshHome, profileDir, send() {}, logger() {}, _restartFn: () => {},
   })
   async function until(pred, ms = 4000) {
     const t0 = Date.now()
     for (;;) {
-      const v = await creds.resolve('DEEPSEEK_API_KEY')
+      const v = await creds.resolve(credentialRef)
       if (pred(v)) return Date.now() - t0
       if (Date.now() - t0 > ms) return -1
       await new Promise((r) => setTimeout(r, 25))
@@ -54,7 +65,7 @@ describe('P1b.10 #1: credentials hot-reload with the real DSH credential provide
   }
 
   test('HOT-0: before any push the provider resolves nothing', async () => {
-    assert.equal(await creds.resolve('DEEPSEEK_API_KEY'), undefined)
+    assert.ok((await creds.resolve(credentialRef)) === undefined, 'test ref already resolves before a push')
   })
 
   test('HOT-1: first push creates .credentials.yaml → the running provider resolves the key without a restart', async () => {
@@ -82,13 +93,15 @@ describe('P1b.10 #1: credentials hot-reload with the real DSH credential provide
     const other = mkdtempSync(join(tmpdir(), 'hot-reload-ctl-'))
     const home = join(other, '.dsh'); mkdirSync(join(home, 'profiles', 'web'), { recursive: true })
     const c2 = new Context()
-    c2.plugin(LocalCredentialProvider, { path: join(home, '.credentials.yaml'), dshHome: home, watch: false })
+    const mountedControl = c2.plugin(LocalCredentialProvider, { path: join(home, '.credentials.yaml'), dshHome: home, watch: false })
     await new Promise((r) => setTimeout(r, 300))
     try {
       const r = handleConfigPush({ data: { schema: 2, revision: 1, providers: [], plugins: [plugin('sk-ctl-999')] }, dshHome: home, profileDir: join(home, 'profiles', 'web'), send() {}, logger() {}, _restartFn() {} })
       assert.equal(r.ok, true)
       await new Promise((res) => setTimeout(res, 600))
-      assert.equal(await c2.get('credentials').resolve('DEEPSEEK_API_KEY'), undefined, 'without a watcher the running provider keeps its old snapshot')
-    } finally { rmSync(other, { recursive: true, force: true }) }
+      assert.ok((await c2.get('credentials').resolve(credentialRef)) === undefined, 'without a watcher the running provider keeps its old snapshot')
+    } finally {
+      try { await mountedControl.dispose() } finally { rmSync(other, { recursive: true, force: true }) }
+    }
   })
 })

@@ -9,7 +9,7 @@ import { ACL_CAPABILITIES, ACL_DEFAULTS, checkAcl } from '../../src/caps/acl.js'
 
 const NODES = ['unlisted', 'n1', '@hub']
 const GOOD = JSON.stringify({ version: 1, defaults: { write: true }, devices: { n1: { allow: ['shell'] }, '@hub': { allow: ['shell', 'desktop'] } } })
-const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'acl-rb-')); t.after(() => { try { fs.chmodSync(path.join(d, 'acl.json'), 0o600) } catch {} fs.rmSync(d, { recursive: true, force: true }) }); return d }
+const tmp = (t) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'acl-rb-')); t.after(() => { try { fs.chmodSync(path.join(d, 'acl.json'), 0o600) } catch { /* The fixture may already be absent. */ } fs.rmSync(d, { recursive: true, force: true }) }); return d }
 const bump = (f) => { const x = new Date(Date.now() + 5000); fs.utimesSync(f, x, x) }
 
 function assertReadOnly(acl) {

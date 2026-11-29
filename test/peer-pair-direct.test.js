@@ -323,7 +323,7 @@ test('REL-P9 the hub makes one key per pair, keeps it, and destroys every key of
   const ac = store.keyOf('a', 'c')
   assert.notEqual(ac, ab)
   store.keyOf('b', 'c')
-  assert.equal((fs.statSync(file).mode & 0o777).toString(8), '600')
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600)
   assert.equal(createPairKeyStore(file).keyOf('a', 'b'), ab, 'kept across a restart')
   store.forget('a')
   assert.equal(store.size(), 1)
@@ -375,19 +375,33 @@ test('REL-P10 two workers with default settings: work goes direct, keeps going w
   }
   await until(() => transports.size === 2 && [...transports.values()].every(tr => tr.e2e), 'hub E2E')
   await until(() => ['a', 'b'].every(id => loadPeerBook(path.join(root, id, 'peers.json')).credentials.length === 1), 'books with pair keys')
-  for (const id of ['a', 'b']) assert.equal((fs.statSync(path.join(root, id, 'peers.json')).mode & 0o777).toString(8), '600')
+  for (const id of ['a', 'b']) {
+    const stat = fs.statSync(path.join(root, id, 'peers.json'))
+    assert.ok(stat.isFile())
+    if (process.platform !== 'win32') assert.equal(stat.mode & 0o777, 0o600)
+  }
   const netA = contexts.a.get('remote-agent:bot-network')
   const netB = contexts.b.get('remote-agent:bot-network')
+  const routeToB = () => contexts.a.get('remote-agent:peer-direct').snapshot().peers.find(p => p.nodeId === 'b')
+  // The peer socket is dialed on demand. The first delivery may use the hub
+  // while it connects; the next delivery must use the established socket.
+  let warmed = false
+  netB.onReliable('test/warmup', () => { warmed = true })
+  netA.post('test/warmup', {}, { to: 'b' })
+  await until(() => routeToB()?.state === 'connected', 'the direct link is ready')
+  await until(() => warmed && netA.reliablePending().length === 0, 'warmup was acknowledged')
+  const directBefore = routeToB().routes?.direct ?? 0
+  const hubBefore = hubRel.length
   const got = []
   netB.onReliable('test/echo', m => { got.push([m.from, m.data.n]) })
   netA.post('test/echo', { n: 1 }, { to: 'b' })
   await until(() => got.length === 1, 'direct delivery')
   assert.deepEqual(got, [['a', 1]])
   await until(() => netA.reliablePending().length === 0, 'acked')
-  assert.deepEqual(hubRel, [], 'the hub carried none of it')
-  const route = contexts.a.get('remote-agent:peer-direct').snapshot().peers.find(p => p.nodeId === 'b')
+  assert.equal(hubRel.length, hubBefore, 'the hub carried none of the post-warmup delivery')
+  const route = routeToB()
   assert.equal(route.state, 'connected')
-  assert.equal(route.routes.direct, 1)
+  assert.equal(route.routes.direct, directBefore + 1)
   // the hub goes away
   await hub.close(); hubOpen = false
   for (const conn of sockets) conn.destroy?.()

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { handleBotUpdateFrame, BOT_UPDATE_RECEIVER } from '../lib/bot-update.js'
-import { HUB_TO_NODE, NODE_TO_HUB, validateBotUpdate, validateBotUpdateResult } from '../lib/protocol.js'
+import { HUB_TO_NODE, NODE_TO_HUB, validateBotUpdate } from '../lib/protocol.js'
 import { createFrameDispatcher } from '../lib/node/dispatch.js'
 import { NodeRegistry } from '../lib/hub/node-registry.js'
 

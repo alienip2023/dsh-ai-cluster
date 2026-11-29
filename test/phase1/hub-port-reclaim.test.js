@@ -15,6 +15,8 @@ import {
 import { makeCtx } from './_plugin-ctx.js'
 
 const host = '127.0.0.1'
+const windows = process.platform === 'win32'
+const needsPosixProbes = windows ? 'requires ps/lsof and POSIX signals' : false
 const selfPid = process.pid
 const version = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version
 const matchingLock = (pid, port, tag = profileTag()) => ({
@@ -81,7 +83,7 @@ test('lock: path, profile tag, mode, parsing and owner-only cleanup', (t) => {
   assert.equal(readLock(file), null)
   assert.equal(writeLock(file, lock), file)
   assert.deepEqual(readLock(file), lock)
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  if (!windows) assert.equal(fs.statSync(file).mode & 0o777, 0o600)
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['hub.lock.json'])
   assert.equal(clearLock(file, selfPid + 1), false)
   assert.deepEqual(readLock(file), lock)
@@ -171,7 +173,7 @@ const reclaimInput = (child, port, extra = {}) => ({
   waitedMs: 60_000, selfStartedAtMs, holderResponsive: false, termWaitMs: 800, ...extra,
 })
 
-test('integration: a matching, silent, older listener is terminated and its port is released within 3 seconds', { timeout: 7000 }, async (t) => {
+test('integration: a matching, silent, older listener is terminated and its port is released within 3 seconds', { timeout: 7000, skip: needsPosixProbes }, async (t) => {
   const { child, port, closed } = await occupyPort(t)
   assert.deepEqual(await listenersOf(port) ?? [child.pid], [child.pid], 'lsof names the child as the listener')
   assert.deepEqual(await reclaimPort(reclaimInput(child, port)), { killed: true, reason: 'stale-hub-instance', signal: 'SIGTERM' })
@@ -179,7 +181,7 @@ test('integration: a matching, silent, older listener is terminated and its port
   assert.deepEqual(await closed, [null, 'SIGTERM'])
 })
 
-test('integration: a listener that ignores SIGTERM is killed after the grace', { timeout: 9000 }, async (t) => {
+test('integration: a listener that ignores SIGTERM is killed after the grace', { timeout: 9000, skip: needsPosixProbes }, async (t) => {
   const child = spawn(process.execPath, ['-e', `
     process.on('SIGTERM', () => {})
     const server = require('net').createServer()
@@ -207,7 +209,7 @@ for (const [name, reason, overrides] of [
   test(`${name} returns killed:false and the child stays alive`, { timeout: 5000 }, async (t) => {
     const { child, port } = await occupyPort(t)
     const input = reclaimInput(child, port)
-    assert.deepEqual(await reclaimPort({ ...input, ...overrides(input), kill: () => assert.fail('a signal was sent') }), { killed: false, reason })
+    assert.deepEqual(await reclaimPort({ ...input, listeners: () => [child.pid], ...overrides(input), kill: () => assert.fail('a signal was sent') }), { killed: false, reason })
     assert.equal(process.kill(child.pid, 0), true)
     assert.equal(child.signalCode, null)
   })
@@ -228,7 +230,7 @@ test('terminate: a signal that cannot be sent is not a kill', async () => {
   assert.deepEqual(await terminate(4242, { kill: () => false, isAlive: () => true, termWaitMs: 10 }), { killed: false, signal: 'SIGTERM' })
 })
 
-test('hub: waiting-port reclaims a silent stale listener, records the new owner and clears it on dispose', { timeout: 40000 }, async (t) => {
+test('hub: waiting-port reclaims a silent stale listener, records the new owner and clears it on dispose', { timeout: 40000, skip: needsPosixProbes }, async (t) => {
   const { child, port, closed } = await occupyPort(t)
   const dir = temporaryHome(t)
   t.mock.method(os, 'homedir', () => dir)
@@ -261,7 +263,7 @@ test('hub: waiting-port reclaims a silent stale listener, records the new owner 
   assert.equal(readLock(file), null)
 })
 
-test('hub: a port holder that still answers its health check is left alone, however long the wait', { timeout: 40000 }, async (t) => {
+test('hub: a port holder that still answers its health check is left alone, however long the wait', { timeout: 40000, skip: needsPosixProbes }, async (t) => {
   const child = spawn(process.execPath, ['-e', `
     const server = require('http').createServer((req, res) => { res.writeHead(200); res.end('{"ok":true}') })
     server.listen(0, ${JSON.stringify(host)}, () => console.log(server.address().port))
@@ -289,6 +291,14 @@ test('hub: a port holder that still answers its health check is left alone, howe
   assert.equal(messages.some(message => message.endsWith('reclaimed listen port from a stale hub instance')), false)
   assert.equal(process.kill(child.pid, 0), true)
   assert.equal(child.signalCode, null)
+})
+
+test('reclaim without proven listener ownership leaves a real child running', async t => {
+  const { child, port } = await occupyPort(t)
+  assert.deepEqual(await reclaimPort(reclaimInput(child, port, {
+    listeners: () => undefined, kill: () => assert.fail('a signal was sent without ownership evidence'),
+  })), { killed: false, reason: 'not-listener' })
+  assert.equal(process.kill(child.pid, 0), true)
 })
 
 test('holderResponds: a healthy but slow instance (3.5 s) still counts as answering', { timeout: 15000 }, async (t) => {

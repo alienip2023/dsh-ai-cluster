@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { bindRosterReport } from '../lib/roster-report.js'
+import { bindRosterReport, ROSTER_RESEND_MS } from '../lib/roster-report.js'
 import { withIngest } from '../lib/hub/registry-ingest.js'
 import { NODE_TO_HUB } from '../lib/protocol.js'
 
@@ -70,10 +70,12 @@ test('roster report becomes stable shadows after ingest', { skip: dsBot.error ||
   registry.on('nodeOffline', ({ nodeId: id }) => markNodeOffline(state, id, 2000))
 
   const sent = []
+  let now = 1000
   const report = bindRosterReport({ set() {} }, {
     send: (type, data) => { sent.push({ type, data }); return true },
     nodeId,
     hostname: 'desk-1',
+    now: () => now,
   })
   const bots = [
     { id: 'alpha', name: 'Alpha', role: '写' },
@@ -96,6 +98,10 @@ test('roster report becomes stable shadows after ingest', { skip: dsBot.error ||
   assert.equal(Object.keys(state.bots).length, 2)
 
   assert.equal(report({ bots }), true)
+  assert.equal(sent.length, 1, 'an unchanged roster is throttled while the link is stable')
+  now += ROSTER_RESEND_MS
+  assert.equal(report({ bots }), true)
+  assert.equal(sent.length, 2, 'an unchanged roster is sent again after the refresh interval')
   registry.handleFrameFor(nodeId, { t: sent[1].type, d: sent[1].data })
   assert.equal(Object.keys(state.bots).length, 2)
   assert.equal(state.bots[alpha].createdAt, 1000)

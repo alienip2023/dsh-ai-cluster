@@ -141,7 +141,7 @@ export function createMemoryLink(o = {}) {
       logger?.warn?.('memory frame dropped: too large', { type, nodeId: bound })
       return false
     }
-    let ok = false
+    let ok
     try {
       ok = sendRaw(type, payload) === true
     } catch (err) {

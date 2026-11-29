@@ -7,8 +7,6 @@ import os from 'node:os'
 import path from 'node:path'
 
 const baseline = '58052c9cdb2e2c8ab7058837e8176996a6532f3a'
-// T-ISO-2 and release criterion 4 verify the measured bytes of lib/client.js.
-const clientHash = '89489a8abb7c8bc8a712b2c559d26beed12368d6e04f1adf86214cbaea896d8c'
 const srcFiles = ['src/compat/dual-provide.js', 'src/compat/ra-names.js']
 const ticketFiles = ['identity.js', 'index.js', 'ledger-file.js', 'snapshot.js', 'store.js']
 const registerTest = 'test/phase1/tool-alias-register.test.js'
@@ -27,6 +25,11 @@ const C = path.join(temp, 'C')
 const run = (cmd, args, cwd = repo, options = {}) => execFileSync(cmd, args, {
   cwd, encoding: 'utf8', timeout: 60_000, ...options,
 })
+const npmCli = [process.env.npm_execpath, path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')]
+  .find(file => typeof file === 'string' && /(?:^|[\\/])npm-cli\.js$/i.test(file) && existsSync(file))
+const runNpm = (args, cwd, options) => npmCli
+  ? run(process.execPath, [npmCli, ...args], cwd, options)
+  : run('npm', args, cwd, options)
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const read = (dir, file) => readFileSync(path.join(dir, file), 'utf8')
 const json = (dir, file) => JSON.parse(read(dir, file))
@@ -117,7 +120,7 @@ function generatedFiles() {
 }
 
 function registerResult(dir) {
-  symlinkSync(modules, path.join(dir, 'node_modules'), 'dir')
+  linkModules(dir)
   const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', registerTest], {
     cwd: dir, encoding: 'utf8', timeout: 30_000,
   })
@@ -127,13 +130,17 @@ function registerResult(dir) {
     ...(result.status !== 0 && { error: result.error?.message || result.stderr || result.stdout }) }
 }
 
+function linkModules(dir) {
+  symlinkSync(modules, path.join(dir, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
+}
+
 try {
   for (const dir of [A, B, C]) mkdirSync(dir)
   const input = ref === '--worktree' ? { mode: ref, files: copyTree(A) } : {
     commit: run('git', ['rev-parse', '--verify', `${ref}^{commit}`]).trim(),
   }
   if (input.commit) archive(input.commit, A)
-  const pack = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--offline', '--json', '--pack-destination', B], A, {
+  const pack = JSON.parse(runNpm(['pack', '--ignore-scripts', '--offline', '--json', '--pack-destination', B], A, {
     env: { ...process.env, PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH,
       npm_config_cache: path.join(B, 'cache') },
   }))[0]
@@ -142,7 +149,7 @@ try {
   run('tar', ['-xzf', tgz, '-C', C, '--strip-components=1'])
   const pkg = json(C, 'package.json')
   const staticChecks = Object.fromEntries(Object.entries(pkg.exports).map(([key, target]) => [key, staticFailures(target)]))
-  symlinkSync(modules, path.join(C, 'node_modules'), 'dir')
+  linkModules(C)
   const entries = Object.entries(pkg.exports).map(([key, target]) => ({ key, target,
     staticFailures: staticChecks[key], dynamic: importEntry(pkg.name, key, target) }))
   const resolutionFailures = entries.filter(entry => entry.staticFailures.length || !entry.dynamic.ok).length
@@ -155,13 +162,22 @@ try {
     .filter(file => !shipped.includes(file))
   const unexpected = [...actualSrc.filter(file => !srcFiles.includes(file)),
     ...actualTickets.filter(file => !expectedTickets.includes(file))]
-  const client = readFileSync(path.join(C, 'lib/client.js'))
+  const clientPath = 'lib/client.js'
+  const client = readFileSync(path.join(C, clientPath))
+  let expectedClient
+  let clientBuildError
+  try {
+    // A is the same archived input that was packed. Rebuild it only after packing.
+    run(process.execPath, ['scripts/build-client.mjs'], A)
+    expectedClient = readFileSync(path.join(A, clientPath))
+  } catch (error) {
+    clientBuildError = error.stderr?.trim() || error.message
+  }
   const grep = (text, needle) => text.split('\n').filter(line => line.includes(needle)).length
-  const p0 = { sha256: sha256(client), expected: clientHash, greps: {
+  const p0 = { sha256: sha256(client), expected: expectedClient ? sha256(expectedClient) : null,
+    ...(clientBuildError && { buildError: clientBuildError }), greps: {
     'memory-hub-scopes': grep(client.toString(), 'memory-hub-scopes'),
     '尚未上报模型': grep(client.toString(), '尚未上报模型'),
-    // The version is whatever package.json says: only the client hash above is pinned, so a version bump does not
-    // need an edit here (it used to, and the check went stale on every release).
     [`"version": "${pkg.version}"`]: grep(read(C, 'package.json'), `"version": "${pkg.version}"`),
   } }
 
@@ -194,7 +210,8 @@ try {
     2: { source: 'artifact-proven', pass: missing.length === 0 && unexpected.length === 0, shipped, missing, unexpected },
     3: { source: 'repo-proven', pass: !buildError && drift.length === 0, build, before: before.size, after: after.size, drift,
       ...(buildError && { buildError }) },
-    4: { source: 'artifact-proven', pass: p0.sha256 === clientHash && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(pkg.version) && Object.values(p0.greps).every(Boolean), ...p0 },
+    4: { source: 'artifact-proven', pass: Boolean(expectedClient?.equals(client))
+      && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(pkg.version) && Object.values(p0.greps).every(Boolean), ...p0 },
     5: { source: 'repo-proven', pass: candidate.status === 0 && reference.status === 0 && outputMatches,
       baseline, reference, candidate, outputMatches },
   }

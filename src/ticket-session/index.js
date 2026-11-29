@@ -153,23 +153,26 @@ function withLock(file, action) {
   } catch (error) {
     throw deny(error.code === 'EEXIST' ? DENY.LOCKED : DENY.BINDINGS_UNAVAILABLE)
   }
+  let result
+  let actionError
   try {
     fs.writeFileSync(fd, String(process.pid) + '\n')
-    return action()
+    result = action()
   } catch (error) {
-    if (error instanceof TicketSessionError) throw error
-    throw deny(DENY.BINDINGS_UNAVAILABLE)
-  } finally {
-    try {
-      try {
-        fs.closeSync(fd)
-      } finally {
-        fs.unlinkSync(lock)
-      }
-    } catch {
-      throw deny(DENY.BINDINGS_UNAVAILABLE)
-    }
+    actionError = error instanceof TicketSessionError ? error : deny(DENY.BINDINGS_UNAVAILABLE)
   }
+  try {
+    try {
+      fs.closeSync(fd)
+    } finally {
+      fs.unlinkSync(lock)
+    }
+  } catch {
+    // Fail closed if the lock cannot be released, even if the action itself succeeded.
+    throw deny(DENY.BINDINGS_UNAVAILABLE)
+  }
+  if (actionError !== undefined) throw actionError
+  return result
 }
 
 function checkPrior(prior, canonical) {

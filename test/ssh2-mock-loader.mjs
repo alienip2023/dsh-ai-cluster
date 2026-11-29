@@ -1,5 +1,4 @@
 // Custom ESM loader: redirect ssh2 imports to test mock
-import { fileURLToPath } from 'node:url'
 
 export async function resolve(specifier, context, next) {
   if (specifier === 'ssh2') {

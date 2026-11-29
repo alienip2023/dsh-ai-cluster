@@ -15,7 +15,7 @@
 
 import { test, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, chmodSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { handleConfigPush, handleConfigSyncRequest, sendConfigSyncRequest } from '../lib/node/config-sync.js'
@@ -79,8 +79,7 @@ describe('config-sync: handleConfigPush', () => {
   })
 
   test('3. invalid provider id → merge-failed error returned', () => {
-    let ackData = null
-    const send = (type, data) => { ackData = { type, data } }
+    const send = () => {}
     // Provider id with special chars that would break YAML
     const result = handleConfigPush({
       data: makePayload(1, [{ id: 'bad id: #danger', baseURL: 'https://a.com', apiKey: 'sk-1', apiKeyEnv: 'P1_KEY', models: [] }]),
@@ -106,13 +105,14 @@ describe('config-sync: handleConfigPush', () => {
     const state1 = JSON.parse(readFileSync(syncPath, 'utf-8'))
     assert.equal(state1.appliedRevision, 1)
 
-    // 制造写盘失败：把 profileDir 设为不存在的只读路径
-    let ackData = null
-    const send = (type, data) => { ackData = { type, data } }
+    // A file cannot be used as the patch's parent directory on any platform.
+    const blockedProfile = join(tmp.dshHome, 'not-a-directory')
+    writeFileSync(blockedProfile, '')
+    const send = () => {}
     const result = handleConfigPush({
       data: makePayload(2, [{ id: 'p2', baseURL: 'https://b.com', apiKey: 'sk-2', apiKeyEnv: 'P2_KEY', models: [] }]),
       dshHome: tmp.dshHome,
-      profileDir: '/nonexistent-dir-12345',
+      profileDir: blockedProfile,
       send, logger: () => {},
       _restartFn: () => {},
     })
@@ -349,8 +349,7 @@ describe('config-sync: handleConfigSyncRequest', () => {
 
 describe('config-sync: invalid revision', () => {
   test('non-integer revision → reject', () => {
-    let ackData = null
-    const send = (type, data) => { ackData = { type, data } }
+    const send = () => {}
     const result = handleConfigPush({
       data: { revision: 'abc', providers: [] },
       dshHome: '/tmp/test-nonexistent',
@@ -439,7 +438,7 @@ describe('config-sync: hub source receives nodeId', () => {
     const sent = []
     const registry = {
       hasE2E: () => true,
-      send: (nodeId, _type, _data) => { sent.push(nodeId); return true },
+      send: (nodeId) => { sent.push(nodeId); return true },
     }
     const sync = createConfigSync({ registry, source, log: () => {} })
     sync.sendPush('node-alpha')

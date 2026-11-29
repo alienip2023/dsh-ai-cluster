@@ -2,7 +2,7 @@
  * s57-B: bot/delete propagation — ra dispatch tests using applyWorker intercept.
  * Uses same pattern as test/bot-create.test.js for frame dispatch.
  */
-import { test, describe } from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -49,7 +49,7 @@ async function dispatchBotDelete(frameData, receiverFn) {
   } finally {
     NodeTransport.prototype.on = origOn
     NodeTransport.prototype.send = origSend
-    try { dispose() } catch {}
+    try { dispose() } catch { /* Continue cleanup even if the fixture was already disposed. */ }
     fs.rmSync(stateDir, { recursive: true, force: true })
   }
 }
@@ -143,7 +143,7 @@ test('S59-ra-dispatch-ok: dispatch bot/delete frame with real receiver → BOT_D
     assert.equal(r.data.requestId, 'req-ok')
   } finally {
     NodeTransport.prototype.on = origOn; NodeTransport.prototype.send = origSend
-    try { dispose() } catch {}
+    try { dispose() } catch { /* Continue cleanup even if the fixture was already disposed. */ }
     fs.rmSync(stateDir, { recursive: true, force: true })
   }
 })
@@ -174,7 +174,7 @@ test('S59-ra-dispatch-fail: dispatch bot/delete with failing receiver → BOT_DE
     assert.match(r.data.error ?? '', /no space/)
   } finally {
     NodeTransport.prototype.on = origOn; NodeTransport.prototype.send = origSend
-    try { dispose() } catch {}
+    try { dispose() } catch { /* Continue cleanup even if the fixture was already disposed. */ }
     fs.rmSync(stateDir, { recursive: true, force: true })
   }
 })

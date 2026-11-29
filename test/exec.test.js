@@ -183,13 +183,14 @@ function runPowerShell(ps, script, extraArgs = []) {
 /** 真实可用的 POSIX shell；没有就返回 ''。 */
 function realShell() {
   const fromEnv = process.env.SHELL
-  if (fromEnv && fs.existsSync(fromEnv)) return fromEnv
+  const usable = bin => fs.existsSync(bin) && spawnSync(bin, ['-c', 'test -n "${PATH:-}" && exit 19'], { timeout: 3000, windowsHide: true }).status === 19
+  if (fromEnv && usable(fromEnv)) return fromEnv
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     if (!dir) continue
     for (const n of ['sh', 'sh.exe', 'bash', 'bash.exe']) {
       const full = path.join(dir, n)
       try {
-        if (fs.existsSync(full) && fs.statSync(full).size > 0) return full
+        if (usable(full)) return full
       } catch {
         /* 跳过不可读目录 */
       }
@@ -567,7 +568,8 @@ test('wrapPosix：真实 sh 下退出码与转义行为正确', (t) => {
   }
   const run = (script) => spawnSync(sh, ['-c', script], { encoding: 'utf8', timeout: 30000 })
 
-  assert.equal(run(wrapPosix('exit 9')).status, 9, '退出码必须直传')
+  const exit = run(wrapPosix('exit 9'))
+  assert.equal(exit.status, 9, `退出码必须直传 (${sh}): ${exit.stderr || exit.error || ''}`)
   assert.equal(run(wrapPosix('false')).status, 1)
   assert.equal(run(wrapPosix('true')).status, 0)
   assert.equal(run(wrapPosix(`cd ${shellQuote('/no/such/dir/dsh')} || exit 127`)).status, 127, 'cd 失败即 127')

@@ -1,6 +1,5 @@
 /** tools/contract：工具输出契约与视图辅助（逐字取自 lib/hub/tools.js 43-384，仅改名）。 */
 // views.js 仍在 lib/hub（不属于已完成层），按更正 3 直接引用旧模块。
-import { handoffView } from '../../lib/hub/views.js'
 
 /**
  * 按 output.schema **删掉类型不匹配的 null**（可选字段）。

@@ -9,8 +9,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { BOT_UPDATE_RECEIVER } from '../lib/bot-update.js'
 import { handleBotUpdateFrame } from '../lib/bot-update.js'
-import { validateBotUpdate, HUB_TO_NODE, NODE_TO_HUB } from '../lib/protocol.js'
-import { applyWorker, sanitizeNodeId } from '../lib/node/index.js'
+import { HUB_TO_NODE, NODE_TO_HUB } from '../lib/protocol.js'
+import { applyWorker } from '../lib/node/index.js'
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -43,7 +43,7 @@ test('M1-efforts-passthrough: readAvailableModels includes reasoningEfforts as e
       if (name !== 'llm') return undefined
       return {
         listProviders: () => [{ id: 'testprov' }],
-        listModels: async (provider) => [
+        listModels: async () => [
           { id: 'fast', name: 'Fast', reasoningEfforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
           { id: 'slow', name: 'Slow' },
         ],

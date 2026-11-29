@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { basename } from 'node:path'
 import { ADMISSION_REJECTED, createAdmission } from '../../src/admission/index.js'
 import {
   config, createTicketStore, deferred, fakeHost, fakeRegistry, goal, ledgerHarness,
@@ -329,7 +330,10 @@ test('AC-3 AC3-11: out-of-scope tasks and real mismatched executor refs cannot a
   assert.equal(h.rows().length, 1)
   assert.equal(count(h, 'end'), 0)
   traffic(h, 1, 1)
-  const capture = mode => JSON.parse(execFileSync(process.execPath, [import.meta.filename, '--ac3-outside-wire', mode], { encoding: 'utf8' }))
+  const env = { ...process.env }
+  // This is a standalone capture, not a child of the test reporter.
+  delete env.NODE_TEST_CONTEXT
+  const capture = mode => JSON.parse(execFileSync(process.execPath, [import.meta.filename, '--ac3-outside-wire', mode], { encoding: 'utf8', env, timeout: 10_000 }))
   const actual = capture('hook')
   assert.deepEqual(actual, capture('control'))
   assert.equal(actual.frames.length, 1)
@@ -402,7 +406,7 @@ test('AC-3 AC3-13: drained reload preserves the interrupt and a torn tail stays 
   assert.deepEqual(flightIds(reopened.admission.recoveryReport()), [])
   traffic(reopened, 0, 0)
 
-  const tornImage = ledgerImage.filter(([file]) => file.endsWith('/ledger.jsonl')).map(([file, base64]) => {
+  const tornImage = ledgerImage.filter(([file]) => basename(file) === 'ledger.jsonl').map(([file, base64]) => {
     const bytes = Buffer.from(base64, 'base64')
     return [file, bytes.subarray(0, bytes.length - 8).toString('base64')]
   })

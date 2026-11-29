@@ -37,7 +37,7 @@ test('T-ISO-1 src/tickets imports only node: built-ins and its own files, and on
           (spec.startsWith('./') && withinTickets(target) && fs.statSync(target, { throwIfNoEntry: false })?.isFile()),
         `${file} imports ${spec} outside the ticket module`)
       } else if (!file.startsWith(admissionDir + path.sep) &&
-        !/^test\/phase1\/tickets-.*\.test\.js$/.test(path.relative(root, file))) {
+        !/^test\/phase1\/tickets-.*\.test\.js$/.test(path.relative(root, file).split(path.sep).join('/'))) {
         assert.ok(!withinTickets(target) && !/(?:^|\/)src\/tickets(?:\/|$)/.test(spec),
           `${file} imports the ticket module via ${spec}`)
       }

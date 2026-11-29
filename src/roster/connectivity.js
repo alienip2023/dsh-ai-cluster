@@ -74,7 +74,9 @@ function tcpTarget(target) {
 export function probeTcp(target, { timeoutMs = 800, net = netModule } = {}) {
   const started = performance.now()
   return new Promise(resolve => {
-    let socket, timer, settled = false
+    const options = tcpTarget(target)
+    if (!options) { resolve({ result: 'closed', rttMs: Math.max(0, Math.round(performance.now() - started)) }); return }
+    let socket, settled = false
     const finish = result => {
       if (settled) return
       settled = true
@@ -82,9 +84,7 @@ export function probeTcp(target, { timeoutMs = 800, net = netModule } = {}) {
       try { socket?.destroy() } catch { /* Best effort cleanup of injected sockets. */ }
       resolve({ result, rttMs: Math.max(0, Math.round(performance.now() - started)) })
     }
-    const options = tcpTarget(target)
-    if (!options) { finish('closed'); return }
-    timer = setTimeout(() => finish('timeout'), positive(timeoutMs, 800))
+    const timer = setTimeout(() => finish('timeout'), positive(timeoutMs, 800))
     try {
       socket = net.connect(options)
       socket.once('connect', () => finish('open'))
@@ -126,7 +126,7 @@ async function sampleConnectivity(cfg, { dshHome, platform, readFile, readdir, s
   const result = { transportMode: cfg.transportMode === 'relay' ? 'relay' : 'direct',
     tunnel: null, tunnelState: 'none', probes: [], sampledAt: Date.now() }
   const targets = new Set()
-  const pathApi = platform === 'win32' ? path.win32 : path
+  const pathApi = platform === 'win32' ? path.win32 : path.posix
   const paths = Array.isArray(cfg.tunnelConfigPaths) ? cfg.tunnelConfigPaths : ['.runtime/frpc/frpc.toml']
   for (const candidate of paths) {
     if (typeof candidate !== 'string' || !candidate) continue

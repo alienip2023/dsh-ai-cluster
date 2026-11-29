@@ -4,14 +4,14 @@ import assert from 'node:assert/strict'
 import { tmpdir, homedir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { currentPatchFile } from '../lib/setup-routes.js'
 import { MANAGED_BEGIN, MANAGED_END, writePatchBlock } from '../lib/setup.js'
 
 const profilePath = fileFrom('../lib/profile-path.js')
 
 function fileFrom(rel) {
-  return path.join(path.dirname(new URL(import.meta.url).pathname), rel)
+  return fileURLToPath(new URL(rel, import.meta.url))
 }
 
 function sha256(buf) {

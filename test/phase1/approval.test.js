@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 
 import { NodeRegistry } from '../../lib/hub/node-registry.js'
 import { registerUiRoutes, UI_API_PREFIX } from '../../src/http/index.js'
-import { HUB_TO_NODE, TASK_STATUS, TERMINAL_STATUS, validateTaskStart } from '../../lib/protocol.js'
+import { TASK_STATUS, validateTaskStart } from '../../lib/protocol.js'
 
 
 /* ══════════════════════════════════════════════════════════════════

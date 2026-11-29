@@ -568,7 +568,7 @@ class RosterCore extends EventEmitter {
     this.publishPeerDirectory()
     this.log('info', 'node offline', { nodeId, reason })
     // 节点下线事件广播（供 ds-bot worker-bridge 订阅）
-    try { this.emit('nodeOffline', { nodeId }) } catch {}
+    try { this.emit('nodeOffline', { nodeId }) } catch { /* The disconnect stands even if an observer fails. */ }
     // 断连时在途的产物分块必然残缺，直接失败掉，别让临时文件挂着
     this.pulls?.onNodeOffline?.(nodeId)
     // 在途的远程文件请求同样 fail-fast（提案 #25）：等不到 fs/res 就别挂调用方
@@ -842,7 +842,7 @@ export function withIngest(Base) {
           t.updatedAt = Date.now()
           this.log('info', 'task ended', { taskId: t.taskId, nodeId, status: t.status })
           // 任务终态事件广播（供 ds-bot worker-bridge 的 waitForTask 订阅）
-          try { this.emit('taskEnd', { taskId: t.taskId, nodeId, status: t.status, exitCode: t.exit?.code, summary: t.summary?.text }) } catch {}
+          try { this.emit('taskEnd', { taskId: t.taskId, nodeId, status: t.status, exitCode: t.exit?.code, summary: t.summary?.text }) } catch { /* A listener cannot block task settlement. */ }
           this.resolveWaiters(t)
           return
         }
@@ -910,7 +910,7 @@ export function withIngest(Base) {
             at: Date.now(),
           }
           // 资源遥测事件广播（供 ds-bot worker-bridge 负载均衡订阅）
-          try { this.emit('nodeResource', { nodeId: rec.nodeId, cpu: rec.resource.cpuPct, mem: rec.resource.memUsedMb, taskCount: rec.tasks instanceof Map ? rec.tasks.size : 0 }) } catch {}
+          try { this.emit('nodeResource', { nodeId: rec.nodeId, cpu: rec.resource.cpuPct, mem: rec.resource.memUsedMb, taskCount: rec.tasks instanceof Map ? rec.tasks.size : 0 }) } catch { /* Observers do not control resource ingest. */ }
           // 队列健康快照（提案 #26-3，新副机随帧搭车）。旧副机不发 queue ——
           // 保留 rec.queue 原值（可能是 undefined），remote_nodes 按 null 展示。
           const q = d.queue && typeof d.queue === 'object' && !Array.isArray(d.queue) ? d.queue : null
@@ -1634,7 +1634,7 @@ export function withHandshake(Base) {
       this.log('info', 'node online', { nodeId: hello.nodeId, os: hello.os, transport })
       // Let a hub plugin re-apply per-node settings (e.g. the task concurrency the
       // user saved) without waiting for the next manual action.
-      try { this.emit('nodeOnline', { nodeId: hello.nodeId, transport }) } catch {}
+      try { this.emit('nodeOnline', { nodeId: hello.nodeId, transport }) } catch { /* Observer failure does not roll back the handshake. */ }
       this.scheduleE2EHeal(hello.nodeId)
       return rec
     }
