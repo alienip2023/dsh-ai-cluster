@@ -47,20 +47,23 @@ test('HB-1: the default heartbeat timeout is at least 3x the interval, and it is
   assert.ok(d.tr.heartbeatTimeoutMs >= 45_000, 'an invalid value falls back to the default')
 })
 
-test('HB-2: a link that keeps receiving business frames but no pong is not destroyed; a silent one is', async (t) => {
+test('HB-2: a link that keeps receiving business frames but no pong is not destroyed; a silent one is', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1000 })
   const { tr, conn } = makeTransport({ heartbeatMs: 10, heartbeatTimeoutMs: 80 })
   t.after(() => tr.stop())
   tr.lastPongAt = Date.now()
   tr.startHeartbeat()
-  // business frames from the hub every 20 ms for ~300 ms (almost 4x the timeout), never a pong
+  // Advance one heartbeat at a time so a delayed test runner cannot trigger the stall grace period.
   const frame = encodeFrame(envelope(HUB_TO_NODE.TASK_QUERY, { taskId: 'x' }))
   for (let i = 0; i < 15; i++) {
     conn.emit('message', Buffer.from(frame), false)
-    await sleep(20)
+    t.mock.timers.tick(10)
+    t.mock.timers.tick(10)
   }
   assert.equal(conn.destroyed, 0, 'inbound business frames kept the link alive')
-  // now silence: the heartbeat must still catch a dead link
-  await sleep(250)
+  for (let i = 0; i < 6; i++) t.mock.timers.tick(10)
+  assert.equal(conn.destroyed, 0, 'the link stays alive through the configured timeout')
+  t.mock.timers.tick(10)
   assert.equal(conn.destroyed, 1, 'a truly silent link is still destroyed')
 })
 

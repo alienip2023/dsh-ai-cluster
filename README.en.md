@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-`dsh-ai-cluster` 0.4.41-rc.2 is a DSH plugin. The hub uses the AI Cluster Control panel to view nodes and assign tasks. Workers run tasks in their own workspaces and send back the results. The protocol version remains **1**.
+`dsh-ai-cluster` 0.4.41-rc.10 is a DSH plugin. The hub uses the AI Cluster Control panel to view nodes and assign tasks. Workers run tasks in their own workspaces and send back the results. The protocol version remains **1**.
 
 ## 1. Quick start
 
@@ -15,6 +15,8 @@ dsh plugin install <tgz>
 1. Enable the hub. In its panel, open the worker onboarding card and copy the `pair` configuration line.
 2. Enable the worker, enter the pairing code, and set `roots` to the local directories it can access. Check that the worker appears online in the hub’s Machines tab.
 3. In the Tasks tab, choose a node and task type, then enter the task. For agent tasks, you can specify a model with `model`.
+
+When using DS-Bot, install the same two release archives on the hub and every worker. Before an upgrade, distribute both archives and verify their SHA-256 checksums on each machine. Once running work has drained, fully quit Desktop and stop all worker Harness services in the maintenance window. Install the pair everywhere before starting Desktop and the workers. Verify the installed versions, archive checksums, and worker connections before resuming dispatch. Paired workers can communicate directly while the hub is offline.
 
 Use `bin/dsh-remote-setup.js` (command name `dsh-remote-setup`) to generate configuration, or run it with `--doctor` to check your configuration. On Windows, double-click `bin/setup.cmd` to open the wizard. See the [deployment guide](profiles/README.md) for full configuration instructions.
 
@@ -68,6 +70,8 @@ Use `remote_agents` to view background agents and `remote_interrupt` to request 
 ## 12. Two-way file transfer and screenshots
 
 `remote_file` transfers files between authorized directories. The limit is 512 MiB per file, with 256 KiB chunks and SHA256 verification. Uploads require confirmation. If the worker supports desktop capture, you can request a screenshot with `remote_screenshot`.
+
+Linux screenshots are disabled by default. To enable them, set `DSH_REMOTE_X11_DISPLAY=:0` in the worker process environment (use the intended local X11 display, optionally with a screen number such as `:0.1`) and provide `/usr/bin/ffmpeg` with `x11grab` support. The worker service account needs access to that display. Set `XAUTHORITY` in the same environment if the session uses a non-default authorization file. Restart the worker and run `remote_selfcheck` with `purpose: gui` to verify capture. Wayland compositor capture is unsupported.
 
 ## 13. Wire frames and capabilities (pairing with ds-bot)
 

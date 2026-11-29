@@ -79,6 +79,7 @@ test('hub stores validated jobs, rejects bad snapshot atomically and renders gro
   assert.match(remoteText, /任务: 2 在跑 \/ 1 进程已结束 \/ 1 重复/)
   assert.doesNotMatch(remoteText, /已完成/)
   assert.deepEqual((await tool.execute({ node: 'missing' })).nodes, [])
+  await r.jobsWrite
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'node-jobs.json'), 'utf8'))
   assert.deepEqual(saved.node001, input)
   const restored = new NodeRegistry({ stateDir: dir })
@@ -149,7 +150,7 @@ test('worker reports every 15s with whitelisted fields and ctx.effect stops its 
   assert.equal(slowScans, 1)
 })
 
-test('hub with unwritable stateDir retains valid jobs in memory and logs persistence failure', t => {
+test('hub with unwritable stateDir retains valid jobs in memory and logs persistence failure', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ra-job-hub-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const stateDir = path.join(dir, 'file')
@@ -157,5 +158,6 @@ test('hub with unwritable stateDir retains valid jobs in memory and logs persist
   const { r, logs } = registry(t, { stateDir })
   assert.doesNotThrow(() => r.handleFrameFor('node001', { t: 'node/jobs', d: frame() }))
   assert.deepEqual(r.list()[0].jobs, frame().jobs)
+  await r.jobsWrite
   assert.ok(logs.some(args => args.includes('jobs snapshot save failed')))
 })

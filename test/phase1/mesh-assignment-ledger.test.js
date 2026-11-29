@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
 import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -56,7 +58,7 @@ test('LEDGER-CAP', () => {
   assert.ok(!rows.some(row => row.taskId === 'task-0'))
 })
 
-test('LEDGER-RESTART', (t) => {
+test('LEDGER-RESTART', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assignment-ledger-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const file = path.join(dir, 'assignment-ledger.json')
@@ -65,6 +67,7 @@ test('LEDGER-RESTART', (t) => {
   const ledger = createAssignmentLedger({ file, log })
   assert.deepEqual(ledger.list(), [])
   for (const taskId of ['a', 'b', 'c']) ledger.record({ taskId, nodeId, status: 'completed', endedAt: 3 })
+  await ledger.flush()
   const restarted = createAssignmentLedger({ file, log })
   assert.deepEqual(restarted.list(), ledger.list())
   assert.deepEqual(restarted.list().map(row => row.taskId), ['c', 'b', 'a'])
@@ -75,6 +78,130 @@ test('LEDGER-RESTART', (t) => {
   fs.writeFileSync(file, '{broken')
   assert.deepEqual(createAssignmentLedger({ file, log }).list(), [])
   assert.deepEqual(warnings, ['warn'])
+})
+
+test('synchronized task pages return before disk I/O, merge into one write, and skip unchanged repeats', async (t) => {
+  const { registry } = makeRegistry(t)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assignment-ledger-sync-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'assignment-ledger.json')
+  const ledger = createAssignmentLedger({ file })
+  registry.assignmentLedger = ledger
+  const rename = fs.promises.rename
+  let checkpoints = 0
+  t.mock.method(fs.promises, 'rename', (from, to) => {
+    if (to === file) checkpoints++
+    return rename(from, to)
+  })
+  const endedAt = Date.now()
+  const tasks = ['a', 'b', 'c'].map(taskId => ({ taskId, status: 'completed', endedAt }))
+  registry.applySync(nodeId, { tasks: tasks.slice(0, 1) })
+  registry.applySync(nodeId, { tasks })
+  assert.equal(fs.existsSync(file), false)
+  assert.equal(ledger.list().length, tasks.length)
+  await ledger.flush()
+  assert.equal(checkpoints, 1)
+  assert.deepEqual(createAssignmentLedger({ file }).list(), ledger.list())
+  assert.equal(ledger.list().length, tasks.length)
+  registry.applySync(nodeId, { tasks })
+  await ledger.flush()
+  assert.equal(checkpoints, 1)
+})
+
+test('an unchanged synchronized page retries a failed assignment checkpoint', async (t) => {
+  const { registry } = makeRegistry(t)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assignment-ledger-retry-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'assignment-ledger.json')
+  registry.assignmentLedger = createAssignmentLedger({ file })
+  const rename = fs.promises.rename
+  let fail = true
+  t.mock.method(fs.promises, 'rename', async (from, to) => {
+    if (fail && to === file) throw new Error('temporarily unavailable')
+    return rename(from, to)
+  })
+  const tasks = [{ taskId: 'retry', status: 'completed', endedAt: Date.now() }]
+  registry.applySync(nodeId, { tasks })
+  await registry.assignmentLedger.flush()
+  assert.equal(fs.existsSync(file), false)
+  fail = false
+  registry.applySync(nodeId, { tasks })
+  await registry.assignmentLedger.flush()
+  assert.equal(createAssignmentLedger({ file }).list().length, 1)
+})
+
+test('a replacement ledger sees in-flight rows and keeps them when it records another task', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assignment-ledger-reload-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'assignment-ledger.json')
+  const previous = createAssignmentLedger({ file })
+  previous.record({ taskId: 'before', nodeId, status: 'completed' })
+  assert.equal(fs.existsSync(file), false)
+  const current = createAssignmentLedger({ file })
+  assert.deepEqual(current.list().map(row => row.taskId), ['before'])
+  current.record({ taskId: 'after', nodeId, status: 'completed' })
+  await current.flush()
+  assert.deepEqual(createAssignmentLedger({ file }).list().map(row => row.taskId), ['after', 'before'])
+})
+
+test('a row arriving as the previous write completes is included in flush', {
+  skip: process.platform !== 'win32' || !process.env.USERNAME,
+}, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assignment-ledger-finish-'))
+  const file = path.join(dir, 'assignment-ledger.json')
+  const ledger = createAssignmentLedger({ file })
+  let afterFinalAcl
+  const execFile = childProcess.execFile
+  t.mock.method(childProcess, 'execFile', (bin, args, options, done) => {
+    if (bin !== 'icacls' || !args[0].startsWith(dir + path.sep) && args[0] !== dir) {
+      return execFile(bin, args, options, done)
+    }
+    queueMicrotask(() => {
+      done(null)
+      if (args[0] !== file || !afterFinalAcl) return
+      const record = afterFinalAcl
+      afterFinalAcl = undefined
+      queueMicrotask(() => queueMicrotask(() => queueMicrotask(record)))
+    })
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const lateRecord = new Promise(resolve => {
+    afterFinalAcl = () => {
+      ledger.record({ taskId: 'second', nodeId, status: 'completed' })
+      resolve()
+    }
+  })
+  ledger.record({ taskId: 'first', nodeId, status: 'completed' })
+  await lateRecord
+  await ledger.flush()
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).map(row => row.taskId), ['first', 'second'])
+})
+
+test('flush retries a dirty ledger after a transient write failure', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'assignment-ledger-drain-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'assignment-ledger.json')
+  let reportFailure
+  const failed = new Promise(resolve => { reportFailure = resolve })
+  const ledger = createAssignmentLedger({ file, log: reportFailure })
+  const rename = fs.promises.rename
+  let fail = true
+  t.mock.method(fs.promises, 'rename', async (from, to) => {
+    if (to === file && fail) {
+      fail = false
+      throw new Error('temporarily unavailable')
+    }
+    return rename(from, to)
+  })
+  ledger.record({ taskId: 'retry', nodeId, status: 'completed' })
+  await failed
+  await ledger.flush()
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).map(row => row.taskId), ['retry'])
 })
 
 test('LEDGER-PRUNE-KEEPS', (t) => {

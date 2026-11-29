@@ -110,7 +110,13 @@ function loggerOf(ctx) {
  * @param {object} [config] row config
  */
 export function apply(ctx, config = {}) {
-  return applyPlugin(ctx, config, createAdmission, applyHub)
+  const handles = applyPlugin(ctx, config, createAdmission, applyHub)
+  // Cordis collects cleanup callbacks from synchronous iterables. Keep the
+  // named runtime handles available to direct callers of apply().
+  Object.defineProperty(handles, Symbol.iterator, {
+    value: function* () { yield handles.dispose },
+  })
+  return handles
 }
 
 // Source-level assembly seam for isolated host and store tests. The package
@@ -147,12 +153,13 @@ export function applyPlugin(ctx, config, createController, assembleHub) {
 
   let admission
   let released = false
+  let hubDisposal
   const dispose = () => {
-    if (released) return
+    if (released) return hubDisposal
     released = true
     clearGeneration(genKey, dispose)
     admission?.dispose()
-    try { handles.hub?.disposeAll?.() } catch (err) {
+    try { hubDisposal = handles.hub?.disposeAll?.() } catch (err) {
       log('warn', 'hub dispose failed', { error: String(err?.message ?? err) })
     }
     for (const disposers of [handles.tools, handles.routes]) {
@@ -168,6 +175,7 @@ export function applyPlugin(ctx, config, createController, assembleHub) {
     }
     try { if (typeof handles.worker === 'function') handles.worker() } catch { /* already removed */ }
     try { if (typeof disposeRole === 'function') disposeRole() } catch { /* already removed */ }
+    return hubDisposal
   }
   setGeneration(genKey, dispose)
   handles.dispose = dispose

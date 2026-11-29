@@ -37,7 +37,9 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { syncBuiltinESMExports } from 'node:module'
 import { applyHub, normalizeConfig } from '../lib/hub/index.js'
+import { createBotIdentity } from '../lib/identity/bot-identity.js'
 import { registerClusterTools } from '../src/tools/register.js'
 import { applyWorker } from '../lib/node/index.js'
 import { MAX_CONTROL_FRAME_BYTES, NODE_TO_HUB, PROTOCOL_VERSION, TASK_STATUS } from '../lib/protocol.js'
@@ -61,6 +63,38 @@ function tmpRoot(t) {
   })
   return dir
 }
+
+test('hub registers without scanning Bot identities and reuses the stored identity on demand', (t) => {
+  const root = tmpRoot(t)
+  const botsDir = path.join(root, 'bots')
+  const previous = process.env.DSH_BOTS_DIR
+  process.env.DSH_BOTS_DIR = botsDir
+  t.after(() => { if (previous === undefined) delete process.env.DSH_BOTS_DIR; else process.env.DSH_BOTS_DIR = previous })
+  const original = createBotIdentity({ localBotId: 'cold-bot', name: 'Cold Bot', botsDir })
+  const readdirSync = fs.readdirSync
+  let scans = 0
+  const scan = t.mock.method(fs, 'readdirSync', (dir, ...args) => {
+    if (dir === botsDir) scans++
+    return readdirSync(dir, ...args)
+  })
+  syncBuiltinESMExports()
+  const hubCtx = makeCtx({ server: http.createServer() })
+  const services = new Map()
+  hubCtx.ctx.provide = (name, value) => services.set(name, value)
+  let hub
+  try {
+    hub = applyHub(hubCtx.ctx, { role: 'hub', listenPort: 0, stateDir: path.join(root, 'hub'), discovery: { enabled: false } })
+    assert.equal(scans, 0)
+    const { identityOf } = services.get('remote-agent:bot-identity')
+    assert.equal(identityOf('cold-bot'), original.id)
+    assert.equal(identityOf('cold-bot'), original.id)
+    assert.equal(scans, 1)
+  } finally {
+    hub?.disposeAll()
+    scan.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
 
 async function waitFor(fn, { timeoutMs = 20000, label = 'condition' } = {}) {
   const started = Date.now()
@@ -235,7 +269,7 @@ function startRelay(t) {
  * @param {'relay'|'direct'} o.mode
  * @param {object} [o.relay] relay 句柄（relay 模式必填）
  */
-async function setup(t, { root, mode, relay, resourceIntervalMs, nodeToken = '' }) {
+async function setup(t, { root, mode, relay, resourceIntervalMs, nodeToken = '', beforeWorker }) {
   const wsRoot = path.join(root, 'ws')
   fs.mkdirSync(wsRoot, { recursive: true })
 
@@ -292,6 +326,7 @@ async function setup(t, { root, mode, relay, resourceIntervalMs, nodeToken = '' 
   }
   // 资源遥测间隔可注入（e2e 用 60ms 级别验证贯通；生产默认 30s）
   if (Number.isFinite(resourceIntervalMs)) workerConfig.resourceIntervalMs = resourceIntervalMs
+  beforeWorker?.(hub.registry)
   const workerDispose = applyWorker(workerCtx, workerConfig)
 
   /**
@@ -940,8 +975,17 @@ test('hub⇄worker e2e：remote_cancel 打断长任务并进入终态', async (t
 })
 
 test('hub⇄worker e2e: a cancel without a worker handle is reported but does not end the task', async (t) => {
-  const env = await setup(t, { root: tmpRoot(t), mode: 'direct' })
-  await waitFor(() => env.hub.registry.e2eReady(env.nodeId), { label: 'task link is ready' })
+  let sync
+  const env = await setup(t, {
+    root: tmpRoot(t),
+    mode: 'direct',
+    beforeWorker(registry) { sync = t.mock.method(registry, 'applySync') },
+  })
+  await waitFor(() => env.hub.registry.e2eReady(env.nodeId) &&
+    sync.mock.calls.some(({ arguments: [, snapshot] }) =>
+      Array.isArray(snapshot?.tasks) && snapshot.taskId === undefined &&
+      (snapshot.page === undefined || snapshot.page.last === true)),
+  { label: 'worker initial task snapshot is complete' })
   const taskId = 'fixture-no-live-handle'
   // A stale RUNNING view lets the hub send the cancel; the worker has neither a record nor a handle.
   env.hub.registry.handleFrameFor(env.nodeId, {

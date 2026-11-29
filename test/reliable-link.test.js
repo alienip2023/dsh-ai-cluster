@@ -1,7 +1,7 @@
 // W0（DESIGN-work-model.md §8）：可靠通道。三方（node011、hub、node010）用内存网络接起来，注入断线、重复、
 // 处理失败、重启、对方离线，检查「恰好处理一次」。
 import assert from 'node:assert/strict'
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -158,6 +158,50 @@ test('REL-5 node to node through the hub: held at the hub while the target is aw
   assert.equal(b.handled[0].from, 'n11', 'the sender is the node the hub got it from, not what the frame said')
   assert.equal(b.handled[0].data.x, 7)
   assert.deepEqual(hub.link.pending(), [])
+})
+
+test('REL peer readiness skips an unchanged snapshot and immediately replays pending work to that peer', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rel-ready-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'hub.json')
+  const n = net()
+  const hub = n.node('hub', { file })
+  n.cut('hub', 'n11')
+  const rid = hub.link.post('n11', 'test/echo', {})
+  utimesSync(file, 100, 100)
+  const originalMtime = statSync(file).mtimeMs
+  hub.link.peerReady('n12')
+  hub.link.peerReady('n12')
+  assert.equal(statSync(file).mtimeMs, originalMtime)
+  assert.equal(n.wire.length, 0)
+
+  n.mend('hub', 'n11')
+  hub.link.peerReady('n11')
+  assert.deepEqual(n.wire.map(({ to, data }) => [to, data.rid]), [['n11', rid]])
+  assert.deepEqual(n.node('hub', { file }).link.pending().map(entry => [entry.rid, entry.tries]), [[rid, 1]])
+})
+
+test('REL idle peer readiness retries a failed checkpoint of an acknowledged message', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rel-ready-retry-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const state = join(dir, 'state')
+  const moved = join(dir, 'moved')
+  mkdirSync(state)
+  const file = join(state, 'hub.json')
+  const n = net()
+  const hub = n.node('hub', { file })
+  const rid = hub.link.post('n11', 'test/echo', {})
+  renameSync(state, moved)
+  writeFileSync(state, '')
+  await hub.link.receive('n11', REL_ACK, { rid })
+  assert.deepEqual(hub.link.pending(), [])
+
+  rmSync(state)
+  renameSync(moved, state)
+  const readPending = () => n.node('hub', { file }).link.pending().map(p => p.rid)
+  assert.deepEqual(readPending(), [rid])
+  hub.link.peerReady('n11')
+  assert.deepEqual(readPending(), [])
 })
 
 test('REL-6 a restart keeps what was not acked and what was already handled', async () => {

@@ -18,7 +18,10 @@ const flip = (b64) => {
 }
 
 test('identity：导出名一致；指纹往返相同；hubfp1- 前缀 + 22 字符', () => {
-  assert.deepEqual(Object.keys(newId).sort(), Object.keys(oldId).sort())
+  // The legacy registry alone uses the async writer for transient job snapshots.
+  const { writeJsonAtomicAsync, ...compatIdentity } = oldId
+  assert.equal(typeof writeJsonAtomicAsync, 'function')
+  assert.deepEqual(Object.keys(newId).sort(), Object.keys(compatIdentity).sort())
   assert.equal(newId.FINGERPRINT_PREFIX, 'hubfp1-')
   assert.equal(newId.IDENTITY_CONTEXT, oldId.IDENTITY_CONTEXT)
   const id = oldId.generateIdentity()

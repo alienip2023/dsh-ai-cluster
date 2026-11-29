@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-`dsh-ai-cluster` 0.4.41-rc.2 是一个 DSH 插件。主机（hub）通过「AI 集群控制」面板查看节点并分配任务，副机（worker）在自己的工作区执行任务并回传结果。协议版本仍为 **1**。
+`dsh-ai-cluster` 0.4.41-rc.10 是一个 DSH 插件。主机（hub）通过「AI 集群控制」面板查看节点并分配任务，副机（worker）在自己的工作区执行任务并回传结果。协议版本仍为 **1**。
 
 ## 一、五分钟上手
 
@@ -15,6 +15,8 @@ dsh plugin install <tgz>
 1. 在主机启用 hub，打开面板的「机器」页，展开「添加机器」，复制 `pair` 配置行。
 2. 在副机启用 worker，填入配对码并配置本机允许访问的目录 `roots`。启用后回到主机的「机器」页，确认副机在线。
 3. 在「任务」页选择节点和任务类型，填写任务内容。派发 agent 任务时可指定模型（`model`）。
+
+与 DS-Bot 联合部署时，主控和所有节点使用同一对发布包。升级前将两份包分发到每台机器并核对 SHA-256。待在途工作结束后，在维护窗口完整退出 Desktop 并停止所有节点的 Harness 服务。所有机器安装完同一对包后，再启动 Desktop 和节点服务。逐台核对包哈希、安装版本及回连后恢复派单。节点支持直连，单独停 Hub 不会停止节点之间的通信。
 
 可使用 `bin/dsh-remote-setup.js`（命令名 `dsh-remote-setup`）生成配置，或用 `--doctor` 检查配置。Windows 可双击 `bin/setup.cmd` 打开向导。完整配置见[部署指南](profiles/README.md)。
 
@@ -68,6 +70,8 @@ dsh plugin install <tgz>
 ## 十二、双向文件互传与桌面截图
 
 `remote_file` 可在授权目录之间互传文件，单文件上限为 512MiB，按 256KiB 分块并做 SHA256 校验。上传需确认。副机有桌面捕获能力时，可用 `remote_screenshot` 请求截图。
+
+Linux 副机的截图默认关闭。要启用，在副机进程的启动环境中设置 `DSH_REMOTE_X11_DISPLAY=:0`（把 `:0` 换成本机目标 X11 屏幕，也接受 `:0.1` 这样的屏幕编号），并提供支持 `x11grab` 的 `/usr/bin/ffmpeg`。副机服务用户须已有该屏幕的访问权限。会话使用非默认授权文件时，在同一启动环境中指定 `XAUTHORITY`。重启副机后，通过 `remote_selfcheck` 的 `purpose: gui` 检查实际能否捕获。Wayland 合成器的桌面捕获不受支持。
 
 ## 十三、协议帧与能力（与 ds-bot 对接）
 
