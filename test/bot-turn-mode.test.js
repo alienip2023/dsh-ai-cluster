@@ -2,6 +2,7 @@
 // The receiver (ds-bot on the node) gets it; anything else reads as not given.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import './_keep-event-loop-alive.js'
 import { validateBotTurn } from '../lib/protocol.js'
 import { handleBotTurnFrame } from '../lib/bot-turn.js'
 

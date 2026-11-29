@@ -8,6 +8,7 @@
 //   nodeId / botId: non-empty, /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/ (so at most 128 chars)
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import '../_keep-event-loop-alive.js'
 import { apply } from '../../lib/index.js'
 import { PROTOCOL_VERSION } from '../../lib/protocol.js'
 

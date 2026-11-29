@@ -208,7 +208,7 @@ async function workerFixture(t, config = {}) {
       return
     }
     const deadline = performance.now() + 3000
-    while (reports().length < expected && performance.now() < deadline) await delay(10)
+    while ((typeof expected === 'function' ? !expected() : reports().length < expected) && performance.now() < deadline) await delay(10)
   }
   return { transport, frames, reports, logs, handlers, dispose, settle }
 }
@@ -272,13 +272,13 @@ test('4 interval clamp/overrides, reconnect, offline and debug-only send failure
   w.transport.online = true
   w.transport.emit('online', {})
   t.mock.timers.tick(20)
-  await w.settle()
+  await w.settle(1)
   assert.equal(w.reports().length, 1)
   t.mock.timers.tick(14_999)
   await w.settle()
   assert.equal(w.reports().length, 1)
   t.mock.timers.tick(1)
-  await w.settle()
+  await w.settle(2)
   assert.equal(w.reports().length, 2)
   w.transport.online = false
   w.transport.emit('offline', 'test')
@@ -289,7 +289,7 @@ test('4 interval clamp/overrides, reconnect, offline and debug-only send failure
   w.transport.online = true
   w.transport.emit('online', {})
   t.mock.timers.tick(20)
-  await w.settle()
+  await w.settle(() => w.logs.some(([, message]) => /connectivity.*fail/.test(message)))
   const failures = w.logs.filter(([, message]) => /connectivity.*fail/.test(message))
   assert.ok(failures.length > 0)
   assert.ok(failures.every(([level]) => level === 'debug'))

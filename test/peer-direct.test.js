@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import './_keep-event-loop-alive.js'
 import { EventEmitter, once } from 'node:events'
 import http from 'node:http'
 import fs from 'node:fs'

@@ -1,6 +1,7 @@
 // p3-s2：面板创建 / 编辑 Bot —— 路由与注册表用真实帧驱动（不 mock emit）。
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import '../_keep-event-loop-alive.js'
 import { apply } from '../../lib/index.js'
 import { PROTOCOL_VERSION } from '../../lib/protocol.js'
 

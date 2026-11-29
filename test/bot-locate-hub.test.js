@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import './_keep-event-loop-alive.js'
 
 import { BOT_LOCATE_CAP, NODE_TO_HUB, PROTOCOL_VERSION, validateBotLocateResult } from '../lib/protocol.js'
 import { NodeRegistry } from '../lib/hub/node-registry.js'

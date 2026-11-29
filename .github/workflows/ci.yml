@@ -58,13 +58,20 @@ jobs:
       - name: Install (依赖可解析性冒烟)
         run: npm install --no-audit --no-fund
 
+      # Keep path fixtures under the runner's full temp path on the workspace drive.
       - name: Check (doc drift + tests)
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: npm run check
 
       # 单独把测试结果再跑一遍，便于在 CI 日志里定位失败的是哪条。
       # `npm run check` 若在 drift 阶段就失败，测试根本不会跑。
       - name: Tests (verbose on failure)
         if: failure()
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: npm test
 
   # 独立的一档：验证包能被 git 安装路径解析（DSH 的实际安装方式）。

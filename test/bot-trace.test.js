@@ -4,6 +4,7 @@
 // ds-bot 一侧的端到端（用真实的 AC 函数）在 ds-bot/test/node-trace-e2e.test.js。
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import './_keep-event-loop-alive.js'
 import { withIngest } from '../lib/hub/registry-ingest.js'
 import { createFrameDispatcher } from '../lib/node/dispatch.js'
 import { createFrameDispatcher as createSrcDispatcher } from '../src/task-run/dispatch.js'

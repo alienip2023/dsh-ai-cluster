@@ -2,6 +2,7 @@
 //   · 主控 ingest 的每条丢弃路径都有审计记录；能判定回合的，回一个明确的失败结果；
 //   · 节点发结果帧时链路断着（send === false）要记录并重试，而不是永久丢帧。
 import test from 'node:test'
+import './_keep-event-loop-alive.js'
 import assert from 'node:assert/strict'
 import { withIngest } from '../lib/hub/registry-ingest.js'
 import { handleBotTurnFrame } from '../lib/bot-turn.js'
