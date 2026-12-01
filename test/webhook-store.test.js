@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -147,4 +148,42 @@ test('one request keeps its exchange and final response across hub restarts', (t
   assert.deepEqual(final.fire(token, 'payload', 'request-1'), original)
   assert.equal(rejoined.turns.length, 0)
   assert.equal(final.list()[0].fireCount, 1)
+})
+
+test('a proven unsent webhook resumes with the same exchange when the node returns', (t) => {
+  const { s, dir, registry } = store()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { token } = s.create({ nodeId: 'n1', botId: 'b1' })
+  registry.startBotTurn = () => ({ ok: false, error: 'node-offline' })
+  const request = s.fire(token, 'payload', 'request-retry')
+  assert.equal(request.ok, true)
+  assert.deepEqual(s.status(request.exchangeId), { state: 'running', delivery: 'pending' })
+  s.dispose()
+  const next = fakeRegistry()
+  const recovered = createWebhookStore({ stateDir: dir, registry: next })
+  t.after(() => recovered.dispose())
+  next.emit('nodeOnline', { nodeId: 'n1' })
+  assert.equal(next.turns.length, 1)
+  assert.equal(next.turns[0].exchangeId, request.exchangeId)
+  assert.deepEqual(recovered.fire(token, 'payload', 'request-retry'), request)
+  assert.equal(next.turns.length, 1)
+})
+
+test('an interrupted legacy send is not replayed without a node receipt', (t) => {
+  const { s, dir, registry } = store()
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { token } = s.create({ nodeId: 'n1', botId: 'b1' })
+  const request = s.fire(token, 'payload', 'request-uncertain')
+  s.dispose()
+  const file = join(dir, 'webhooks.json')
+  const snapshot = JSON.parse(readFileSync(file, 'utf8'))
+  snapshot.runs[0].delivery = 'sending'
+  writeFileSync(file, JSON.stringify(snapshot))
+  const recovered = createWebhookStore({ stateDir: dir, registry })
+  t.after(() => recovered.dispose())
+  registry.emit('nodeOnline', { nodeId: 'n1' })
+  assert.deepEqual(recovered.status(request.exchangeId), { state: 'running', delivery: 'unknown' })
+  assert.equal(registry.turns.length, 1)
+  registry.emit('botTurnResult', { nodeId: 'n1', remoteBotId: 'b1', exchangeId: request.exchangeId, text: 'done' })
+  assert.deepEqual(recovered.status(request.exchangeId), { state: 'done', text: 'done' })
 })

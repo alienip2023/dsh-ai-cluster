@@ -100,18 +100,55 @@ export function createWebhookStore({ stateDir, registry, log = () => {} }) {
   }
   registry?.on?.('botTurnResult', onResult)
 
+  function dispatch(run) {
+    if (run.state !== 'running' || run.delivery !== 'pending' || pendingResults.has(run.exchangeId) || !registry?.getNode?.(run.nodeId)
+      || Date.now() - run.at >= RUN_TIMEOUT_MS) return undefined
+    const update = (row) => persist(entries, runs.map(item => item.exchangeId === run.exchangeId ? row : item))
+    const { requestText, ...record } = run
+    const sending = { ...record, delivery: 'sending' }
+    if (!update(sending)) return 'webhook-state-unavailable'
+    let started
+    try {
+      started = registry.startBotTurn(run.nodeId, run.botId, requestText, { exchangeId: run.exchangeId })
+    } catch {
+      return undefined
+    }
+    if (!runs.includes(sending) || pendingResults.has(run.exchangeId)) return undefined
+    if (started?.ok === true) {
+      update({ ...record, delivery: 'sent' })
+      return undefined
+    }
+    if (['node-offline', 'bot-turn-busy'].includes(started?.error)) {
+      if (!update(run)) return 'webhook-state-unavailable'
+      return undefined
+    }
+    const error = String(started?.error ?? 'webhook-dispatch-failed')
+    if (!update({ ...record, state: 'failed', error, text: '', finishedAt: Date.now() })) return 'webhook-state-unavailable'
+    return error
+  }
+  const onOnline = ({ nodeId } = {}) => {
+    if (!nodeId) return
+    for (const run of runs) if (run.nodeId === nodeId) dispatch(run)
+  }
+  registry?.on?.('nodeOnline', onOnline)
+  registry?.on?.('e2eEstablished', onOnline)
+
   function status(exchangeId) {
     flushResult(exchangeId)
     const run = runs.find(item => item.exchangeId === exchangeId)
     if (!run) return undefined
     if (run.state === 'running' && !pendingResults.has(run.exchangeId) && Date.now() - run.at >= RUN_TIMEOUT_MS) {
-      pendingResults.set(exchangeId, { ...run, state: 'failed', error: 'webhook-delivery-unknown', text: '', finishedAt: Date.now() })
+      const record = { ...run }
+      delete record.requestText
+      pendingResults.set(exchangeId, { ...record, state: 'failed', error: run.delivery === 'pending' ? 'webhook-not-dispatched' : 'webhook-delivery-unknown', text: '', finishedAt: Date.now() })
       flushResult(exchangeId)
+    } else {
+      dispatch(run)
     }
     const current = runs.find(item => item.exchangeId === exchangeId)
     if (current.state === 'done') return { state: 'done', text: current.text }
     if (current.state === 'failed') return { state: 'failed', error: current.error, text: current.text }
-    return { state: 'running' }
+    return { state: 'running', ...(current.delivery === 'sending' ? { delivery: 'unknown' } : current.delivery === 'pending' ? { delivery: 'pending' } : {}) }
   }
 
   /** 列出全部 webhook（不含 token hash，只给面板看元数据）。 */
@@ -182,7 +219,9 @@ export function createWebhookStore({ stateDir, registry, log = () => {} }) {
     const retained = runs.filter(run => run.state === 'running' || now - run.finishedAt < TERMINAL_TTL_MS)
     const replay = requestId === undefined ? undefined : retained.find(run => run.webhookId === entry.id && run.requestId === requestId)
     if (replay) {
-      return replay.textHash === textHash ? { ok: true, exchangeId: replay.exchangeId } : { ok: false, error: 'webhook-request-conflict' }
+      if (replay.textHash !== textHash) return { ok: false, error: 'webhook-request-conflict' }
+      const error = dispatch(replay)
+      return error ? { ok: false, error } : { ok: true, exchangeId: replay.exchangeId }
     }
 
     if (typeof registry?.startBotTurn !== 'function') return { ok: false, error: 'webhook-registry-missing' }
@@ -190,21 +229,21 @@ export function createWebhookStore({ stateDir, registry, log = () => {} }) {
     if (retained.length >= MAX_RUNS) return { ok: false, error: 'webhook-run-limit-reached' }
 
     const exchangeId = `bx-${randomBytes(12).toString('hex')}`
-    const run = { webhookId: entry.id, nodeId: entry.nodeId, botId: entry.botId, requestId, textHash, exchangeId, state: 'running', at: now }
-    const before = entries
+    const run = { webhookId: entry.id, nodeId: entry.nodeId, botId: entry.botId, requestId, textHash, exchangeId, state: 'running', delivery: 'pending', requestText: textValue, at: now }
     const updated = { ...entry, lastFiredAt: now, fireCount: (entry.fireCount ?? 0) + 1 }
     if (!persist(entries.map(item => item === entry ? updated : item), [...retained, run])) {
       return { ok: false, error: 'webhook-state-unavailable' }
     }
-    const started = registry.startBotTurn(entry.nodeId, entry.botId, textValue, { exchangeId })
-    if (!started?.ok) {
-      if (!persist(before, retained)) return { ok: false, error: 'webhook-state-unavailable' }
-      return { ok: false, error: String(started?.error ?? 'webhook-dispatch-failed') }
-    }
+    const error = dispatch(run)
+    if (error) return { ok: false, error }
 
     log('info', 'webhook fired', { id: entry.id, nodeId: entry.nodeId, exchangeId })
     return { ok: true, exchangeId }
   }
 
-  return { list, create, remove, fire, status, dispose: () => registry?.off?.('botTurnResult', onResult) }
+  return { list, create, remove, fire, status, dispose() {
+    registry?.off?.('botTurnResult', onResult)
+    registry?.off?.('nodeOnline', onOnline)
+    registry?.off?.('e2eEstablished', onOnline)
+  } }
 }

@@ -784,7 +784,9 @@ export function registerUiRoutes({
       types: e.types,
       online: registry.getNode(e.nodeId)?.online === true,
     }))
-    return writeJson(res, 200, { ok: true, available: true, total: rows.length, nodes })
+    const metrics = link.metrics?.()
+    return writeJson(res, 200, { ok: true, available: metrics?.storeAvailable ?? true, total: rows.length, nodes,
+      ...(metrics ? { writeFailures: metrics.writeFailures, oldestPendingMs: metrics.oldestPendingMs } : {}) })
   })
 
   routeBoth('/models', (req, res) => {
