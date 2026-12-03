@@ -55,9 +55,9 @@ test('REL durable enqueue rejects an unwritable store and permits retry with the
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const blocked = join(dir, 'blocked')
   const file = join(blocked, 'reliable.json')
-  writeFileSync(blocked, '')
   const n = net()
   const a = n.node('n11', { file })
+  writeFileSync(blocked, '')
   const rid = 'durable-retry'
   const post = () => a.link.post('hub', 'test/echo', { x: 1 }, { rid })
   assert.throws(post)
@@ -85,9 +85,9 @@ test('REL retries a failed receipt write before acknowledging and retains the re
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const blocked = join(dir, 'blocked')
   const file = join(blocked, 'reliable.json')
-  writeFileSync(blocked, '')
   const n = net()
   const hub = n.node('hub', { file })
+  writeFileSync(blocked, '')
   const frame = { rid: 'receipt-retry', type: 'test/echo', data: {} }
   const receive = link => link.receive('n11', REL_FRAME, frame)
   assert.equal(await receive(hub.link), 'failed')
