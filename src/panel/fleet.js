@@ -857,7 +857,13 @@ export function createFleet(core) {
   }
   function VersionBadge(p) {
     const v = fleetVersion(p.node)
-    return h(Badge, { tone: v.state === 'old' ? 'warn' : '', title: v.state === 'unknown' ? '这台机器没有上报 AC 版本（可能是旧版本）' : '' }, fleetVersionText(p.node))
+    return h(Badge, { tone: v.state === 'old' ? 'warn' : '', title: v.state === 'unknown' ? '这台机器没有上报 AC 版本（可能是旧版本）' : '' }, 'AC ' + fleetVersionText(p.node))
+  }
+  function dsBotVersionText(node) {
+    return node?.dsBotVersion || '未上报'
+  }
+  function DsBotVersionBadge(p) {
+    return h(Badge, null, 'DS Bot ' + dsBotVersionText(p.node))
   }
   function BacklogBadge(p) {
     const b = fleetBacklog(p.node)
@@ -1090,7 +1096,7 @@ export function createFleet(core) {
       h('div', { className: 'fl-live', 'aria-live': 'polite', 'aria-atomic': 'true' }, announce),
       lost ? h('div', { className: 'dra-hint dra-warn' }, '已固定的机器不在最新列表中') : null,
       h('div', { className: 'fl-table-wrap' }, h('table', { className: 'fl-table', 'aria-label': '机器列表' },
-        h('thead', null, h('tr', null, ['机器', '状态', '连接', '延迟', '任务', '版本', '待送达', '对等', '操作'].map((t, i) => h('th', { key: i, scope: 'col' }, t)))),
+        h('thead', null, h('tr', null, ['机器', '状态', '连接', '延迟', '任务', 'AC 版本', 'DS Bot 版本', '待送达', '对等', '操作'].map((t, i) => h('th', { key: i, scope: 'col' }, t)))),
         h('tbody', null, models.map((m) => {
           const n = hub.nodes.find((x) => x.nodeId === m.id)
           return h('tr', { key: m.id, className: pin === m.id ? 'pinned' : '' },
@@ -1100,6 +1106,7 @@ export function createFleet(core) {
             h('td', null, m.rttText),
             h('td', null, m.actText),
             h('td', null, fleetVersionText(n)),
+            h('td', null, dsBotVersionText(n)),
             h('td', null, m.backlog ? m.backlog.text : '—'),
             h('td', null, peers.badge(m.id) || '—'),
             h('td', null, h('button', { type: 'button', className: 'dra-btn sm', 'aria-pressed': pin === m.id ? 'true' : 'false', onClick: () => toggle(m.id) }, pin === m.id ? '取消固定' : '固定')))
@@ -1112,6 +1119,7 @@ export function createFleet(core) {
     const m = p.model
     return h('section', { className: 'fl-detail', 'aria-label': m.name + ' 详情' },
       h('div', { className: 'fl-head' }, h('strong', null, m.name), h(StatusBadge, { node: n }), h(VersionBadge, { node: n }), h(BacklogBadge, { node: n }),
+        h(DsBotVersionBadge, { node: n }),
         h('span', { className: 'dra-spacer' }), h('button', { type: 'button', className: 'dra-btn sm', onClick: () => p.go('machines') }, '在「机器」里看全部')),
       h('dl', { className: 'dra-kv', style: { marginTop: 8 } },
         h('dt', null, '节点 ID'), h('dd', { className: 'dra-mono' }, m.id),
@@ -1189,6 +1197,7 @@ export function createFleet(core) {
         h(Badge, null, st === 'offline' ? '—' : fleetTransportText[fleetTransport(n)]),
         h(Badge, null, fleetLinkKind(n)),
         h(VersionBadge, { node: n }),
+        h(DsBotVersionBadge, { node: n }),
         h(BacklogBadge, { node: n }),
         stale && st !== 'stale' ? h(Badge, { tone: 'warn' }, stale) : null,
         st !== 'offline' ? h(Badge, null, fleetHealth(n, p.counts[n.nodeId])) : null,

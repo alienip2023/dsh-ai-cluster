@@ -5,6 +5,7 @@ import test from 'node:test'
 import '../_keep-event-loop-alive.js'
 import { apply } from '../../lib/index.js'
 import { PROTOCOL_VERSION } from '../../lib/protocol.js'
+import { bindRosterReport } from '../../lib/roster-report.js'
 
 const NEW = '/api/ai-cluster/ui'
 const OLD = '/api/remote-agent/ui'
@@ -73,6 +74,38 @@ test('/bots carries identityId per Bot and acVersion per node, nothing else from
     assert.equal('identityId' in n2.bots[0], false)
     assert.doesNotMatch(JSON.stringify(r.body), /secret/)
   }
+})
+
+test('worker DS Bot versions reach the fleet and Bot APIs through authenticated roster updates', async (t) => {
+  const b = boot(); t.after(() => b.handles.dispose())
+  hello(b.registry, 'n1', { acVersion: '0.4.36' })
+  hello(b.registry, 'n2')
+  roster(b.registry, 'n2', [])
+  const sent = []
+  const publish = bindRosterReport(null, {
+    nodeId: 'n1', hostname: 'host-n1', now: () => 10,
+    send(type, data) {
+      sent.push(data)
+      b.registry.handleFrameFor('n1', { t: type, d: data })
+      return true
+    },
+  })
+  publish({ dsBotVersion: '0.4.6-fork.179', bots: [] })
+  publish({ dsBotVersion: '0.4.6-fork.180', bots: [] })
+  assert.equal(sent.length, 2, 'a version-only change is published immediately')
+  assert.equal(sent[1].dsBotVersion, '0.4.6-fork.180')
+  b.registry.handleFrameFor('n2', { t: 'roster/report', d: { nodeId: 'n1', dsBotVersion: '9.9.9', bots: [] } })
+  b.registry.handleFrameFor('n2', { t: 'roster/report', d: { nodeId: 'n2', dsBotVersion: 'invalid version', bots: [] } })
+  for (const prefix of [NEW, OLD]) {
+    for (const endpoint of ['overview', 'bots']) {
+      const { body } = await call(b.routes, 'GET', `${prefix}/${endpoint}`)
+      assert.equal(body.nodes.find(n => n.nodeId === 'n1').dsBotVersion, '0.4.6-fork.180')
+      assert.equal('dsBotVersion' in body.nodes.find(n => n.nodeId === 'n2'), false)
+    }
+  }
+  publish({ bots: [] })
+  const { body } = await call(b.routes, 'GET', `${NEW}/overview`)
+  assert.equal('dsBotVersion' in body.nodes.find(n => n.nodeId === 'n1'), false)
 })
 
 test('/bots/stop: validates, refuses offline, and returns the node receipt', async (t) => {

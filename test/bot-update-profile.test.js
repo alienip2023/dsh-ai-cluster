@@ -17,7 +17,14 @@ test('preset catalog and preset-only changes survive the bot update wire', async
     frame: { id: 'f1' }, data: { ...base, listAgentPresets: true },
     ctx: { get: () => async spec => {
       calls.push(spec)
-      return { ok: true, agentPreset: 'node-only', agentPresets: [{ id: 'node-only', name: 'Node preset', document: 'not returned' }] }
+      return {
+        ok: true, agentPreset: 'node-only',
+        agentPresets: [{ id: 'node-only', name: 'Node preset', document: 'not returned' }],
+        dsBotDefault: {
+          id: 'standard', name: 'Standard', fallbackReason: 'Missing configured preset', document: 'private',
+          effective: { id: 'node-only', name: 'Node preset', usable: false, problem: 'Missing CLI', document: 'private' },
+        },
+      }
     } },
     send: (type, frame) => replies.push(frame),
     sendError: (id, error) => assert.fail(error),
@@ -26,6 +33,20 @@ test('preset catalog and preset-only changes survive the bot update wire', async
   const { result } = protocol.validateBotUpdateResult(replies[0])
   assert.equal(result.agentPreset, 'node-only')
   assert.deepEqual(result.agentPresets, [{ id: 'node-only', name: 'Node preset' }])
+  assert.deepEqual(result.dsBotDefault, {
+    id: 'standard', name: 'Standard', fallbackReason: 'Missing configured preset',
+    effective: { id: 'node-only', name: 'Node preset', usable: false, problem: 'Missing CLI' },
+  })
+  assert.doesNotMatch(JSON.stringify(replies[0]), /private/)
+})
+
+test('default preset metadata is optional and accepts a missing effective preset', () => {
+  const response = { requestId: 'r1', ok: true }
+  for (const bad of [undefined, [], { id: '', name: 'Standard' }, { id: 'standard', name: 'Standard', effective: { id: 'x', name: 'X', usable: 'false' } }]) {
+    assert.equal('dsBotDefault' in protocol.validateBotUpdateResult({ ...response, dsBotDefault: bad }).result, false)
+  }
+  const dsBotDefault = { id: 'standard', name: 'Standard', effective: null }
+  assert.deepEqual(protocol.validateBotUpdateResult({ ...response, dsBotDefault }).result.dsBotDefault, dsBotDefault)
 })
 
 test('profile-only updates survive validation and normalise bounded strings', () => {

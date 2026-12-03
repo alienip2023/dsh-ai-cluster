@@ -424,6 +424,17 @@ test('machines: node cards carry every required field', () => {
   assert.equal(findAll(expand(el), (n) => n.type === 'svg' && n.props.role === 'img').length, 1) // only alpha has frame RTT samples
 })
 
+test('machines and overview show DS Bot versions alongside AC, with an explicit unreported state', () => {
+  const hub = mkHub({ nodes: [{ ...nodeA, dsBotVersion: '0.4.6-fork.180' }, nodeB] })
+  const machines = textOf(render('Machines', props(hub)))
+  assert.match(machines, /AC v0\.4\.36/)
+  assert.match(machines, /DS Bot 0\.4\.6-fork\.180/)
+  assert.match(machines, /DS Bot 未上报/)
+  const overview = textOf(render('Overview', props(hub)))
+  assert.match(overview, /DS Bot 版本/)
+  assert.match(overview, /0\.4\.6-fork\.180/)
+})
+
 test('machines: purge is per node, asks first, never includes active tasks', async () => {
   const fetched = []
   const realFetch = globalThis.fetch

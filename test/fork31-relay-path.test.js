@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { tmpdir, homedir } from 'node:os'
@@ -12,10 +11,6 @@ const profilePath = fileFrom('../lib/profile-path.js')
 
 function fileFrom(rel) {
   return fileURLToPath(new URL(rel, import.meta.url))
-}
-
-function sha256(buf) {
-  return createHash('sha256').update(buf).digest('hex')
 }
 
 function forbiddenDesktopPatch() {
@@ -45,33 +40,20 @@ function assertResolvesWebProfile(resolvePatchFile) {
   }
 }
 
-async function withDiskMutationModule(filePath, mutate, run) {
-  const original = readFileSync(filePath)
-  const originalSha = sha256(original)
-  try {
-    writeFileSync(filePath, mutate(original.toString('utf8')))
-    const reread = readFileSync(filePath, 'utf8')
-    const mod = await import(pathToFileURL(filePath).href + '?fork31=' + Date.now() + Math.random())
-    await assert.rejects(async () => { await run(mod, reread) }, '变异后主断言必须失败')
-  } finally {
-    writeFileSync(filePath, original)
-    assert.strictEqual(sha256(readFileSync(filePath)), originalSha)
-  }
-}
-
 test('T1: 临时 DSH_HOME 显式指定 web 时解析到该文件', () => {
   assertResolvesWebProfile(currentPatchFile)
 })
 
-test('M1: 忽略显式 DSH_PROFILE 后同一条路径断言必须红', async () => {
-  await withDiskMutationModule(
-    profilePath,
-    (source) => source.replace(
-      "typeof env.DSH_PROFILE === 'string'",
-      'false // MUTATION explicit profile ignored',
-    ),
-    (mod) => assertResolvesWebProfile(mod.resolvePatchFile),
-  )
+test('M1: 忽略显式 DSH_PROFILE 后同一条路径断言必须红', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'fork31-mutation-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'profile-path.mjs')
+  const original = readFileSync(profilePath, 'utf8')
+  const mutated = original.replace("typeof env.DSH_PROFILE === 'string'", 'false')
+  assert.notEqual(mutated, original, 'profile selection must have been mutated')
+  writeFileSync(file, mutated)
+  const { resolvePatchFile } = await import(pathToFileURL(file).href)
+  assert.throws(() => assertResolvesWebProfile(resolvePatchFile), { code: 'profile-unresolved' })
 })
 
 test('T2: writePatchBlock 替换托管块，不碰 mcp-geelark，不追加第二个 id', () => {

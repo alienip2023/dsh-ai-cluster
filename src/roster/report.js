@@ -183,7 +183,12 @@ export function fitRosterFrame(frame, budget = ROSTER_FRAME_BUDGET_BYTES) {
   return steps
 }
 
-export function rosterFrame({ nodeId, hostname, bots, skills } = {}) {
+export function cleanDsBotVersion(value) {
+  if (typeof value !== 'string' || value.length > 128) return undefined
+  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(value) ? value : undefined
+}
+
+export function rosterFrame({ nodeId, hostname, bots, skills, dsBotVersion } = {}) {
   const frame = {
     nodeId: typeof nodeId === 'string' ? nodeId : '',
     hostname: typeof hostname === 'string' ? hostname.slice(0, 80) : '',
@@ -191,6 +196,8 @@ export function rosterFrame({ nodeId, hostname, bots, skills } = {}) {
   }
   const snapshot = cleanRosterSkills(skills)
   if (snapshot !== undefined) frame.skills = snapshot
+  const version = cleanDsBotVersion(dsBotVersion)
+  if (version !== undefined) frame.dsBotVersion = version
   // headroom for the `trimmed` marker that is added below, so the final frame is still within the budget
   const trimmed = fitRosterFrame(frame, ROSTER_FRAME_BUDGET_BYTES - 128)
   // Visible, not silent: the hub logs it and ds-bot can read it from the roster event.
@@ -212,6 +219,7 @@ export function bindRosterReport(ctx, { send, nodeId, hostname, now = Date.now }
       hostname: payload.hostname ?? hostname,
       bots: payload.bots,
       skills: payload.skills,
+      dsBotVersion: payload.dsBotVersion,
     })
     if (typeof send !== 'function') return false
     const json = JSON.stringify(frame)
