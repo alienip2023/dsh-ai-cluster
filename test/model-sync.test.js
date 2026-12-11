@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { validateModelSync, validateModelSyncResult, HUB_TO_NODE, NODE_TO_HUB } from '../src/wire/index.js'
 import { createFrameDispatcher } from '../src/task-run/dispatch.js'
+import { NodeRegistry } from '../lib/hub/node-registry.js'
 
 // ── validateModelSync ──────────────────────────────────────────────────────
 
@@ -134,4 +135,73 @@ test('dispatch MODEL_SYNC: onModelSync 抛出时回 error result', async () => {
   assert.equal(sent.length, 1)
   assert.equal(sent[0].data.ok, false)
   assert.match(sent[0].data.error, /exploded/)
+})
+
+test('Hub syncBotModel sends a targeted model-sync frame and resolves its matching receipt', async () => {
+  const registry = new NodeRegistry({ log() {}, relay: { ready: true, send: () => true } })
+  registry.nodes.set('n1', { nodeId: 'n1', online: true, lastSeen: Date.now(), e2e: null })
+  registry.modelSyncTimeoutMs = 200
+  const sent = []
+  registry.send = (nodeId, type, data) => {
+    sent.push({ nodeId, type, data })
+    setImmediate(() => registry.handleFrameFor(nodeId, {
+      t: NODE_TO_HUB.MODEL_SYNC_RESULT,
+      d: { requestId: data.requestId, nodeId, ok: true, applied: ['b1'] },
+    }))
+    return true
+  }
+
+  const result = await registry.syncBotModel('n1', { botId: 'b1', modelRef: 'provider/model', effort: 'high' })
+
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].type, HUB_TO_NODE.MODEL_SYNC)
+  assert.deepEqual({ ...sent[0].data, requestId: undefined }, {
+    nodeId: 'n1', requestId: undefined, scope: 'bot', modelRef: 'provider/model', botId: 'b1', effort: 'high',
+  })
+  assert.deepEqual(result, { ok: true, applied: ['b1'] })
+})
+
+test('Hub syncBotModel returns node-offline when the model-sync frame cannot be sent', async () => {
+  const registry = new NodeRegistry({ log() {}, relay: { ready: true, send: () => true } })
+  registry.send = () => false
+
+  const result = await registry.syncBotModel('n1', { botId: 'b1', modelRef: 'provider/model' })
+
+  assert.deepEqual(result, { ok: false, error: 'node-offline' })
+  assert.equal(registry.modelSyncPending.size, 0)
+})
+
+test('Hub syncBotModel times out and removes its pending request', async () => {
+  const registry = new NodeRegistry({ log() {}, relay: { ready: true, send: () => true } })
+  registry.modelSyncTimeoutMs = 5
+  registry.send = () => true
+  const keepAlive = setTimeout(() => {}, 50)
+
+  try {
+    const result = await registry.syncBotModel('n1', { botId: 'b1', modelRef: 'provider/model' })
+
+    assert.deepEqual(result, { ok: false, error: 'model-sync-timeout' })
+    assert.equal(registry.modelSyncPending.size, 0)
+  } finally {
+    clearTimeout(keepAlive)
+  }
+})
+
+test('Hub syncBotModel ignores a receipt from a different node', async () => {
+  const registry = new NodeRegistry({ log() {}, relay: { ready: true, send: () => true } })
+  const sent = []
+  registry.send = (nodeId, type, data) => {
+    sent.push({ nodeId, type, data })
+    setImmediate(() => {
+      registry.settleModelSync({ requestId: data.requestId, nodeId: 'other-node', ok: true, applied: ['b1'] })
+      assert.equal(registry.modelSyncPending.size, 1)
+      registry.settleModelSync({ requestId: data.requestId, nodeId, ok: true, applied: ['b1'] })
+    })
+    return true
+  }
+
+  const result = await registry.syncBotModel('n1', { botId: 'b1', modelRef: 'provider/model' })
+
+  assert.equal(sent.length, 1)
+  assert.deepEqual(result, { ok: true, applied: ['b1'] })
 })

@@ -2,6 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readAvailableModels, createModelRefresher } from '../lib/node/model-catalog.js'
 
+async function waitFor(predicate, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error('timed out waiting for model catalog state')
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
 // ── offline fallback: listModels throws but settings declares models via listConfigurableProviders ──
 // Knife: remove settingsFallback block in model-catalog.js → test a must fail
 test('a. readAvailableModels: listModels throws but settings declares models → still produces models', async () => {
@@ -189,7 +197,7 @@ test('g. six all-empty probes in a row settle the catalog and warn once', async 
   }
   const refresher = createModelRefresher(ctx, { refreshMs: 10_000, retryMs: 5 })
   refresher.refresh()
-  await new Promise(resolve => setTimeout(resolve, 120))
+  await waitFor(() => warns.length === 1)
   assert.equal(probes, 6, 'the sixth empty probe is the last one on the retry interval')
   assert.equal(warns.length, 1, 'the settled empty catalog warns exactly once')
   const settled = probes
@@ -264,7 +272,7 @@ test('j. an unavailable llm is retried and then accepted once, caching nothing',
   }
   const refresher = createModelRefresher(ctx, { refreshMs: 10_000, retryMs: 5 })
   refresher.refresh()
-  await new Promise(resolve => setTimeout(resolve, 120))
+  await waitFor(() => accesses === 6)
   assert.equal(accesses, 6, 'an unready llm is retried until the sixth probe')
   assert.equal(warns.length, 1, 'the settled unavailable catalog warns exactly once')
   assert.equal(refresher.getCachedModels(), null, 'nothing is cached while the llm is unavailable')
@@ -292,18 +300,18 @@ test('k. a successful probe resets the warning for a later empty streak', async 
   }
   const refresher = createModelRefresher(ctx, { refreshMs: 10_000, retryMs: 5 })
   refresher.refresh()
-  await new Promise(resolve => setTimeout(resolve, 120))
+  await waitFor(() => warns.length === 1)
   assert.equal(warns.length, 1, 'the first empty streak warns once')
   assert.equal(refresher.getCachedModels(), null)
 
   mode = 'live'
   refresher.refresh()
-  await new Promise(resolve => setTimeout(resolve, 40))
+  await waitFor(() => refresher.getCachedModels()?.models?.[0]?.id === 'recovered')
   assert.equal(refresher.getCachedModels()?.models?.[0]?.id, 'recovered', 'a live probe fills the cache again')
 
   mode = 'empty'
   refresher.refresh()
-  await new Promise(resolve => setTimeout(resolve, 120))
+  await waitFor(() => warns.length === 2)
   assert.equal(warns.length, 2, 'a later empty streak warns again after the reset')
 })
 
@@ -365,7 +373,7 @@ test('m. settling an all-empty live catalog caches the declared models', async (
   }
   const refresher = createModelRefresher(ctx, { refreshMs: 10_000, retryMs: 5 })
   refresher.refresh()
-  await new Promise(resolve => setTimeout(resolve, 120))
+  await waitFor(() => probes === 6)
   assert.equal(probes, 6, 'the declared list only becomes truth after the sixth empty probe')
   assert.equal(refresher.getCachedModels()?.models?.[0]?.id, 'declared-1', 'the settled catalog carries the declared model')
   assert.equal(warns.length, 1)
