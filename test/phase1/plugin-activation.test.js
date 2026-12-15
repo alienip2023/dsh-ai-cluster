@@ -82,6 +82,27 @@ test('unconfigured apply registers no cluster tools or UI routes', (t) => {
   assert.equal([...routes.keys()].some((path) => path.startsWith('/api/ai-cluster/ui')), false)
 })
 
+test('Desktop unloading the root effect releases routes even if apply results are ignored', async (t) => {
+  const { ctx, tools, routes, events, activate } = fixture(t)
+  const effects = []
+  ctx.effect = setup => {
+    const release = setup()
+    effects.push(release)
+    return release
+  }
+  const first = activate('hub')
+  assert.ok(tools.has('cluster_nodes'))
+  assert.ok(routes.size > 0)
+  for (const release of effects.splice(0).reverse()) await release?.()
+  assert.equal(tools.size, 0)
+  assert.equal(routes.size, 0)
+  assert.equal(events.filter(event => event === 'dispose /api/remote-agent/node').length, 1)
+  const second = activate('hub')
+  await first.dispose()
+  assert.ok(tools.has('cluster_nodes'))
+  await second.dispose()
+})
+
 test('reapply disposes cluster tools before registering the next generation', (t) => {
   const { tools, events, activate } = fixture(t)
   const first = activate('hub')

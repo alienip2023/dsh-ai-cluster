@@ -93,6 +93,17 @@ test('explicit DSH_PROFILE bypasses generation enumeration, including invalid na
   assert.equal(readdir.mock.callCount(), 0)
 })
 
+test('a direct dsh-ai-cluster install identifies Desktop without a profile scan or DSH_HOME', async (t) => {
+  const f = fixture(t)
+  const plugin = path.join(f.profile('desktop'), 'node_modules', 'dsh-ai-cluster')
+  mkdirSync(plugin, { recursive: true })
+  const { resolvePatchFile } = await resolver()
+  const readdir = t.mock.method(fs, 'readdirSync', () => { throw new Error('unexpected scan') })
+  const moduleUrl = pathToFileURL(path.join(plugin, 'lib', 'profile-path.js')).href
+  assert.equal(resolvePatchFile({ env: {}, homeDir: f.home, moduleUrl }), path.join(f.profile('desktop'), 'cordis.patch.yml'))
+  assert.equal(readdir.mock.callCount(), 0)
+})
+
 test('traditional injected installation still resolves without enumerating profiles', async (t) => {
   const f = fixture(t)
   const plugin = f.install('web')

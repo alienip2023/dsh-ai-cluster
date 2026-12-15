@@ -136,7 +136,8 @@ test('#27-2：RESOURCE 帧带 models，且来自缓存（同步 interval 不能 
   const code = stripComments(nodeIndex)
   const i = code.indexOf('send(NODE_TO_HUB.RESOURCE')
   assert.ok(i >= 0, '应发送 RESOURCE 帧')
-  assert.match(code.slice(i, i + 500), /models:\s*modelsRefresher\.getResourceModels\(\)/, '帧里应带缓存或权威清空标记（不是 await 探测）')
+  assert.match(code.slice(i, i + 500), /modelsStatus:\s*modelCatalog\.status/)
+  assert.match(code.slice(i, i + 500), /models:\s*modelCatalog\.models/, '帧里应带缓存或权威清空标记（不是 await 探测）')
 })
 
 test('#27-2：刷新器用串行链 + 排队标志，探测失败保留旧缓存', async () => {
@@ -213,6 +214,7 @@ test('#27-3：确认 LLM 服务消失后以空目录清除 Hub 缓存，临时�
   try {
     refresher.refresh()
     await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(refresher.getModelCatalogState().status, 'ready')
     const initial = refresher.getResourceModels()
     assert.deepEqual(initial.models.map(model => model.id), ['m'])
     ingestResource({ models: initial }, registry)
@@ -237,6 +239,10 @@ test('#27-3：确认 LLM 服务消失后以空目录清除 Hub 缓存，临时�
     await new Promise(resolve => setTimeout(resolve, 20))
     const afterServiceLoss = refresher.getResourceModels()
     assert.deepEqual(afterServiceLoss, { models: [] })
+    assert.equal(refresher.getModelCatalogState().status, 'unavailable')
+    assert.deepEqual(ingestResource({ models: null }, registry).models.map(model => model.id), ['m'])
+    assert.deepEqual(ingestResource({ models: null, modelsStatus: 'unavailable' }, registry).models, [])
+    ingestResource({ models: initial, modelsStatus: 'ready' }, registry)
     assert.deepEqual(ingestResource({ models: afterServiceLoss }, registry).models, [])
   } finally {
     refresher.dispose()

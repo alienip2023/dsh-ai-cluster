@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BotIdentity, createBotIdentity, listBotIds, loadBotIdentity } from '../lib/identity/bot-identity.js'
@@ -13,17 +13,23 @@ import { createFrameDispatcher } from '../lib/node/dispatch.js'
 
 const tempDir = () => mkdtempSync(join(tmpdir(), 'bot-id-'))
 
-test('botsRoot honours DSH_BOTS_DIR, resolved per call', () => {
-  const before = process.env.DSH_BOTS_DIR
-  try {
-    process.env.DSH_BOTS_DIR = '/tmp/some-override'
-    assert.equal(botsRoot(), '/tmp/some-override')
-    delete process.env.DSH_BOTS_DIR
-    assert.match(botsRoot(), /\.dsh[\\/]bots$/)
-  } finally {
-    if (before === undefined) delete process.env.DSH_BOTS_DIR
-    else process.env.DSH_BOTS_DIR = before
-  }
+test('portable Bot state follows the active DSH home unless explicitly shared', (t) => {
+  const previous = { DSH_HOME: process.env.DSH_HOME, DSH_BOTS_DIR: process.env.DSH_BOTS_DIR }
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  process.env.DSH_HOME = join(tmpdir(), 'isolated desktop')
+  process.env.DSH_BOTS_DIR = join(tmpdir(), 'shared bots')
+  assert.equal(botsRoot(), process.env.DSH_BOTS_DIR)
+  delete process.env.DSH_BOTS_DIR
+  assert.equal(botsRoot(), join(tmpdir(), 'isolated desktop', 'bots'))
+  process.env.DSH_HOME = '~/other-home'
+  assert.equal(botsRoot(), join(homedir(), 'other-home', 'bots'))
+  process.env.DSH_HOME = '   '
+  assert.equal(botsRoot(), join(homedir(), '.dsh', 'bots'))
 })
 
 test('npm test never points Bot state at the real home', () => {

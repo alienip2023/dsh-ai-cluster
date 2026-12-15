@@ -74,7 +74,7 @@ export function resolveProfileDir({ env = process.env, moduleUrl = import.meta.u
   for (let dir = path.dirname(fileURLToPath(moduleUrl)); ; dir = path.dirname(dir)) {
     const modulesDir = path.dirname(dir)
     const profileDir = path.dirname(modulesDir)
-    if (path.basename(dir) === 'dsh-remote-agent'
+    if (['dsh-ai-cluster', 'dsh-remote-agent'].includes(path.basename(dir))
       && path.basename(modulesDir) === 'node_modules'
       && path.basename(path.dirname(profileDir)) === 'profiles') return profileDir
     if (path.basename(dir) === 'live'
@@ -88,7 +88,7 @@ export function resolveProfileDir({ env = process.env, moduleUrl = import.meta.u
   const linkedProfile = linkedProfileDir(!hasDshHome && generationProfilesDir ? generationProfilesDir : profilesDir, moduleUrl)
   if (linkedProfile) return linkedProfile
 
-  throw unresolvedProfileError('set DSH_PROFILE or load dsh-remote-agent from a DSH profile')
+  throw unresolvedProfileError('set DSH_PROFILE or load dsh-ai-cluster from a DSH profile')
 }
 
 /** The patch may not exist yet, but its profile must be resolved first. */
