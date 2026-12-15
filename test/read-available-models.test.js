@@ -256,6 +256,88 @@ test('i. an llm models-updated event refreshes the catalog at once', async () =>
   assert.equal(probes, 2, 'the event probes without waiting for the cycle')
 })
 
+test('i2. an adapter replacement starts a fresh same-provider probe after the old one times out', async () => {
+  let releaseOld
+  let releaseReplacement
+  let oldCalls = 0
+  let replacementCalls = 0
+  let llm = {
+    listProviders: () => [{ id: 'same-provider' }],
+    listModels: () => {
+      oldCalls += 1
+      return new Promise(resolve => { releaseOld = resolve })
+    },
+    listConfigurableProviders: () => [],
+  }
+  const listeners = new Map()
+  const results = []
+  const ctx = {
+    on: (event, listener) => { listeners.set(event, listener) },
+    get: name => name === 'llm' ? llm : name === 'settings' ? { describe: () => [] } : undefined,
+  }
+  const refresher = createModelRefresher(ctx, {
+    providerTimeoutMs: 100,
+    refreshMs: 10_000,
+    retryMs: 10_000,
+    onResult: result => results.push(result),
+  })
+
+  try {
+    refresher.refresh()
+    await waitFor(() => oldCalls === 1)
+    await waitFor(() => results.length === 1)
+
+    llm = {
+      listProviders: () => [{ id: 'same-provider' }],
+      listModels: () => {
+        replacementCalls += 1
+        return new Promise(resolve => { releaseReplacement = resolve })
+      },
+      listConfigurableProviders: () => [],
+    }
+    listeners.get('llm/adapters-updated')()
+    await waitFor(() => replacementCalls === 1)
+
+    releaseOld([])
+    listeners.get('llm/models-updated')()
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(replacementCalls, 1, 'the late old probe must not evict the replacement probe from the pending map')
+
+    releaseReplacement([{ id: 'replacement-model', name: 'Replacement Model' }])
+    await waitFor(() => refresher.getCachedModels()?.models?.[0]?.id === 'replacement-model')
+    assert.equal(refresher.getCachedModels().models[0].id, 'replacement-model')
+  } finally {
+    refresher.dispose()
+  }
+})
+
+test('an adapter update during a probe discards the old result even if the service object is reused', async () => {
+  const listeners = new Map()
+  const results = []
+  let releaseOld
+  const llm = {
+    listProviders: () => [{ id: 'provider' }],
+    listModels: () => new Promise(resolve => { releaseOld = resolve }),
+  }
+  const refresher = createModelRefresher({
+    get: name => name === 'llm' ? llm : undefined,
+    on: (event, listener) => listeners.set(event, listener),
+  }, { onResult: result => results.push(result) })
+  try {
+    refresher.refresh()
+    await waitFor(() => releaseOld !== undefined)
+    llm.listModels = async () => [{ id: 'new-model' }]
+    listeners.get('llm/adapters-updated')()
+    releaseOld([{ id: 'old-model' }])
+
+    await waitFor(() => results.length > 0)
+    assert.deepEqual(results.map(result => result.models[0].id), ['new-model'])
+    assert.equal(refresher.getResourceModels().models[0].id, 'new-model')
+  } finally {
+    refresher.dispose()
+  }
+})
+
 // ── an llm that is not there yet is retried, then accepted once after the cap ──
 // Knife: treat unavailable as "no providers" → j never retries (one access, no warn)
 test('j. an unavailable llm is retried and then accepted once, caching nothing', async () => {
@@ -409,4 +491,26 @@ test('n. providers going to zero clears the cache without a short retry', async 
   const settled = probes
   await new Promise(resolve => setTimeout(resolve, 40))
   assert.equal(probes, settled, 'a provider-less catalog is not retried on the short interval')
+})
+
+test('o. a settled all-empty live catalog is reported as an authoritative empty list', async () => {
+  const ctx = {
+    get: name => name === 'llm' ? {
+      listProviders: () => [{ id: 'empty-provider' }],
+      listModels: async () => [],
+    } : name === 'settings' ? { describe: () => [] } : undefined,
+  }
+  const refresher = createModelRefresher(ctx, {
+    allEmptyRetryLimit: 1,
+    refreshMs: 10_000,
+    retryMs: 10_000,
+  })
+  try {
+    refresher.refresh()
+    await waitFor(() => refresher.getResourceModels()?.models?.length === 0)
+    assert.equal(refresher.getCachedModels(), null)
+    assert.deepEqual(refresher.getResourceModels(), { models: [] })
+  } finally {
+    refresher.dispose()
+  }
 })

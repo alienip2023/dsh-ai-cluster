@@ -136,7 +136,7 @@ test('#27-2：RESOURCE 帧带 models，且来自缓存（同步 interval 不能 
   const code = stripComments(nodeIndex)
   const i = code.indexOf('send(NODE_TO_HUB.RESOURCE')
   assert.ok(i >= 0, '应发送 RESOURCE 帧')
-  assert.match(code.slice(i, i + 500), /models:\s*getCachedModels\(\)/, '帧里应带缓存的模型清单（不是 await 探测）')
+  assert.match(code.slice(i, i + 500), /models:\s*modelsRefresher\.getResourceModels\(\)/, '帧里应带缓存或权威清空标记（不是 await 探测）')
 })
 
 test('#27-2：刷新器用串行链 + 排队标志，探测失败保留旧缓存', async () => {
@@ -168,9 +168,8 @@ test('#27-2：刷新器用串行链 + 排队标志，探测失败保留旧缓存
 /* ═══════════════ 段 3：hub 摄入 ═══════════════ */
 
 // 真帧走真 NodeRegistry：不扫源码，断言落在注册表里真实留下的记录上。
-function ingestResource(d) {
-  const registry = new NodeRegistry({ log() {}, relay: { ready: true, send: () => true } })
-  registry.nodes.set('n1', { nodeId: 'n1', online: true, lastSeen: 0 })
+function ingestResource(d, registry = new NodeRegistry({ log() {}, relay: { ready: true, send: () => true } })) {
+  if (!registry.nodes.has('n1')) registry.nodes.set('n1', { nodeId: 'n1', online: true, lastSeen: 0 })
   registry.handleFrameFor('n1', { t: NODE_TO_HUB.RESOURCE, d })
   return registry.nodes.get('n1')
 }
@@ -191,6 +190,57 @@ test('#27-3：真 RESOURCE 帧 → 字段级清洗 + 独立封顶，efforts 一�
     { provider: 'ccmax', id: 'sonnet', name: 'Sonnet', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
     { provider: 'piion', id: 'm1', name: 'M1' },
   ])
+})
+
+test('#27-3：确认 LLM 服务消失后以空目录清除 Hub 缓存，临时探测失败保留目录', async () => {
+  let available = true
+  let failProviders = false
+  let failModels = false
+  const ctx = {
+    get: name => name === 'llm' ? (available ? {
+      listProviders: () => {
+        if (failProviders) throw new Error('temporary registry failure')
+        return [{ id: 'p' }]
+      },
+      listModels: async () => {
+        if (failModels) throw new Error('temporary provider failure')
+        return [{ id: 'm', name: 'Model' }]
+      },
+    } : undefined) : undefined,
+  }
+  const refresher = createModelRefresher(ctx, { refreshMs: 1e9, retryMs: 1e9, allEmptyRetryLimit: 1 })
+  const registry = new NodeRegistry({ log() {}, relay: { ready: true, send: () => true } })
+  try {
+    refresher.refresh()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const initial = refresher.getResourceModels()
+    assert.deepEqual(initial.models.map(model => model.id), ['m'])
+    ingestResource({ models: initial }, registry)
+
+    failProviders = true
+    refresher.refresh()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const afterTemporaryFailure = refresher.getResourceModels()
+    assert.deepEqual(afterTemporaryFailure.models.map(model => model.id), ['m'])
+    assert.deepEqual(ingestResource({ models: afterTemporaryFailure }, registry).models.map(model => model.id), ['m'])
+
+    failProviders = false
+    failModels = true
+    refresher.refresh()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const afterProviderFailure = refresher.getResourceModels()
+    assert.deepEqual(afterProviderFailure.models.map(model => model.id), ['m'])
+    assert.deepEqual(ingestResource({ models: afterProviderFailure }, registry).models.map(model => model.id), ['m'])
+
+    available = false
+    refresher.refresh()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const afterServiceLoss = refresher.getResourceModels()
+    assert.deepEqual(afterServiceLoss, { models: [] })
+    assert.deepEqual(ingestResource({ models: afterServiceLoss }, registry).models, [])
+  } finally {
+    refresher.dispose()
+  }
 })
 
 test('#27-3 边界：id ≤64、name ≤128，空 id 与非对象丢弃', () => {

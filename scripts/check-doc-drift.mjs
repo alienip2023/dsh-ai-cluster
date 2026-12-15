@@ -918,7 +918,7 @@ check('65', 'eslint 严格档：lint script + 配置文件 + CI job 三件套齐
     && /from '\.\/model-catalog\.js'/.test(nodeIdx)
     && /llm\.listProviders\(\)/.test(modelCatalog)
     && /llm\.listModels\(/.test(modelCatalog)
-    && /models:\s*getCachedModels\(\)/.test(nodeIdx)
+    && /models:\s*modelsRefresher\.getResourceModels\(\)/.test(nodeIdx)
     && /MAX_NODE_MODELS/.test(ingestSrc)
     && /models: Array\.isArray\(r\.models\)/.test(read('lib/hub/node-registry.js'))
     && /models: Array\.isArray\(n\.models\)/.test(viewsSrc)
