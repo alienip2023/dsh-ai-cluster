@@ -320,3 +320,27 @@ test('REL route summary tracks hub failover hops and removes acknowledged entrie
   link.post('n10', 'work/handoff', { id: 'next' }, { rid: 'after-ack' })
   assert.deepEqual(summaries.at(-1), { count: 0, untried: 0, viaHub: 0 })
 })
+
+for (const size of [2, 4, 8, 16]) {
+  test(`fleet ${size}: reconnect probes only the destination backlog`, async t => {
+    const peers = Array.from({ length: size }, (_, i) => `n${i}`)
+    let checks = 0
+    const sent = []
+    const link = createReliableLink({ self: 'hub', ready: () => ++checks > 0,
+      send: (peer, type, data) => { sent.push([peer, data.rid]); return true },
+    })
+    for (const peer of peers) for (let i = 0; i < 32; i++) link.post(peer, 'test/data', {}, { rid: `${peer}-${i}` })
+    checks = 0
+    sent.length = 0
+    const start = performance.now()
+    for (const peer of peers) link.peerReady(peer)
+    t.diagnostic(`nodes=${size} checks=${checks} sent=${sent.length} replayMs=${(performance.now() - start).toFixed(2)}`)
+    assert.equal(checks, size * 32)
+    assert.deepEqual(sent, peers.flatMap(peer => Array.from({ length: 32 }, (_, i) => [peer, `${peer}-${i}`])))
+    for (const [peer, rid] of sent) await link.receive(peer, REL_ACK, { rid })
+    assert.deepEqual(link.pending(peers[0]), [])
+    checks = 0
+    link.peerReady(peers[0])
+    assert.equal(checks, 0)
+  })
+}

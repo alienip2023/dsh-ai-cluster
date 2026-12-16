@@ -104,3 +104,14 @@ test('REL-INT-4 a message with no handler yet is kept, and handled once the host
   await settle()
   assert.deepEqual(atHub.map(m => m.data.id), ['w-2'])
 })
+
+test('fleet directory reads machine metadata without traversing jobs and task histories', () => {
+  const registry = new NodeRegistry()
+  registry.nodes.set('n1', { nodeId: 'n1', online: true, hello: { hostname: 'east', os: 'linux', acVersion: '1' }, lastSeen: 5,
+    get jobs() { throw new Error('unexpected jobs read') }, get tasks() { throw new Error('unexpected tasks read') } })
+  registry.nodes.set('n2', { nodeId: 'n2', online: false, lastSeen: 2 })
+  assert.deepEqual(registry.directoryMachines(), [
+    { nodeId: 'n1', hostname: 'east', os: 'linux', online: true, acVersion: '1', lastSeen: 5 },
+    { nodeId: 'n2', hostname: 'n2', os: 'unknown', online: false, lastSeen: 2 },
+  ])
+})
