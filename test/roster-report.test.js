@@ -111,3 +111,24 @@ test('roster report becomes stable shadows after ingest', { skip: dsBot.error ||
   assert.equal(state.bots[beta].worker.online, false)
   assert.equal(Object.keys(state.bots).length, 2)
 })
+
+
+test('late Bot subscribers get isolated rosters from this handshake only', () => {
+  const registry = registryFor('n1')
+  const rec = registry.nodes.get('n1')
+  rec.hello = { nodeId: 'n1' }
+  const frame = { t: NODE_TO_HUB.ROSTER, d: { bots: [{ id: 'a', name: 'Alpha', effort: 'high' }] } }
+  registry.handleFrameFor('n1', frame)
+  const [snapshot] = registry.liveRosterReports()
+  assert.equal(snapshot.bots[0].effort, 'high')
+  snapshot.bots[0].name = 'modified'
+  assert.equal(registry.liveRosterReports()[0].bots[0].name, 'Alpha')
+  rec.online = false
+  assert.deepEqual(registry.liveRosterReports(), [])
+  rec.online = true
+  rec.hello = { nodeId: 'n1' }
+  assert.deepEqual(registry.liveRosterReports(), [], 'new hello does not revive old work')
+  assert.equal(rec.roster.bots[0].name, 'Alpha', 'historical view stays available')
+  registry.handleFrameFor('n1', { t: NODE_TO_HUB.ROSTER, d: { bots: [] } })
+  assert.deepEqual(registry.liveRosterReports()[0].bots, [])
+})

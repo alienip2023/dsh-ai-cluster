@@ -266,3 +266,57 @@ test('REL-8 an inner type this side does not take is acked and dropped (never re
   assert.equal(hub.handled.length, 0)
   assert.deepEqual(a.link.pending(), [])
 })
+test('REL route summaries preserve FIFO while processing a large pending peer queue', () => {
+  const observed = []
+  const sent = []
+  let routable = false
+  const link = createReliableLink({
+    self: 'n11',
+    send: (peer, type, data) => { sent.push({ peer, type, rid: data.rid }); return true },
+    ready: () => true,
+    deliver: () => {},
+    routeSummary: (entry, _at, earlier) => {
+      observed.push({ rid: entry.rid, ...earlier })
+      if (!routable) return null
+      if (earlier.untried > 0) return null
+      return earlier.viaHub > 0 ? 'hub' : entry.peer
+    },
+  })
+
+  for (let i = 0; i < 2_000; i++) link.post('node', 'team/message', { i }, { rid: `summary-${i}` })
+  assert.deepEqual(observed.slice(0, 3).map(({ count, untried, viaHub }) => [count, untried, viaHub]), [
+    [0, 0, 0], [1, 1, 0], [2, 2, 0],
+  ])
+  assert.equal(link.pending('node').length, 2_000)
+
+  routable = true
+  link.tick()
+  assert.equal(sent.length, 2_000)
+  assert.deepEqual(sent.slice(0, 3).map(item => item.rid), ['summary-0', 'summary-1', 'summary-2'])
+  const tail = observed.slice(-2)
+  assert.deepEqual(tail.map(({ count, untried }) => [count, untried]), [[1_998, 0], [1_999, 0]])
+})
+
+test('REL route summary tracks hub failover hops and removes acknowledged entries', async () => {
+  const summaries = []
+  const sent = []
+  const link = createReliableLink({
+    self: 'n11',
+    send: (peer, type, data) => { sent.push({ peer, type, rid: data.rid }); return true },
+    ready: () => true,
+    deliver: () => {},
+    routeSummary: (_entry, _at, earlier) => {
+      summaries.push({ ...earlier })
+      return earlier.viaHub > 0 ? 'hub' : 'hub'
+    },
+  })
+  link.post('n10', 'work/handoff', { id: 'first' }, { rid: 'hub-first' })
+  link.post('n10', 'work/cancel', { id: 'first' }, { rid: 'hub-second' })
+  assert.deepEqual(sent.map(frame => frame.peer), ['hub', 'hub'])
+  assert.deepEqual(summaries.slice(0, 2).map(({ count, viaHub }) => [count, viaHub]), [[0, 0], [1, 1]])
+
+  await link.receive('hub', REL_ACK, { rid: 'hub-first' })
+  await link.receive('hub', REL_ACK, { rid: 'hub-second' })
+  link.post('n10', 'work/handoff', { id: 'next' }, { rid: 'after-ack' })
+  assert.deepEqual(summaries.at(-1), { count: 0, untried: 0, viaHub: 0 })
+})

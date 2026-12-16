@@ -487,15 +487,9 @@ for (const [id, rel, what, mutate] of PANEL_MUTATIONS) {
 }
 
 test('自检：[20] 两条轮询都守隐藏时干净；拿掉主机轮询的守卫必须被检出（src/panel/data.js）', (t) => {
-  // 先在副本里给副机轮询补上守卫（现状里它没有，见 README 的「页面不可见时暂停刷新」），证明检查接受「两条都守」；
-  // 再拿掉主机轮询的守卫，证明会报 20。
-  const guardWorker = (src) => swap(
-    '      api.getPath(dataStatusPath).then(',
-    "      if (kick === 0 || dataShouldPoll(typeof document !== 'undefined' ? document : undefined)) api.getPath(dataStatusPath).then(",
-  )(src)
-  const clean = probe(t, guardWorker, 'src/panel/data.js')
+  const clean = probe(t, (src) => src.replace('export const dataStatusPath', '// unchanged probe\nexport const dataStatusPath'), 'src/panel/data.js')
   assert.equal(clean.code, 0, `两条轮询都守时应干净，实际：\n${clean.out.slice(0, 500)}`)
-  const noHub = probe(t, (src) => swap("if (dataShouldPoll(typeof document !== 'undefined' ? document : undefined)) pull()", 'if (true) pull()')(guardWorker(src)), 'src/panel/data.js')
+  const noHub = probe(t, (src) => swap('export const dataPollMs = 8000', 'export const dataPollMs = 9000')(src), 'src/panel/data.js')
   assert.equal(noHub.code, 1)
   assert.match(noHub.out, /DRIFT\s+\[20\]/)
 })

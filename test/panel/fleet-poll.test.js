@@ -54,7 +54,7 @@ function harness() {
   }
   /** Run the poll effect with the timer functions stubbed; returns its cleanup (also stubbed). */
   const start = () => {
-    const cleanup = stubbed(() => effects.at(-1)())
+    const cleanup = stubbed(() => { effects[0](); return effects.at(-1)() })
     return () => stubbed(cleanup)
   }
   const overviews = () => requests.filter((p) => p === '/overview').length
@@ -141,4 +141,67 @@ test('both role reads the local worker status through the fixed status path', as
   await settle()
   assert.ok(h.requests.includes('/api/remote-agent/status'))
   assert.equal(h.states.at(-2).v.status.nodeId, 'local-worker')
+})
+
+
+test('hub rerenders schedule one pull per interval and none while hidden', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const doc = Object.assign(new EventTarget(), { hidden: false })
+  globalThis.document = doc
+  t.after(() => { if (prev) Object.defineProperty(globalThis, 'document', prev); else delete globalThis.document })
+  const slots = []
+  let i = 0
+  let count = 0
+  const React = {
+    useState(v) { const s = slots[i++] ??= { v }; return [s.v, n => { s.v = typeof n === 'function' ? n(s.v) : n }] },
+    useRef(v) { return slots[i++] ??= { current: v } },
+    useCallback(fn) { return slots[i++] ??= fn },
+    useEffect(fn, deps) {
+      const n = i++
+      const old = slots[n]
+      if (!old || deps.some((d, j) => d !== old.deps[j])) {
+        old?.cleanup?.()
+        slots[n] = { deps, cleanup: fn() }
+      }
+    },
+  }
+  const api = { async get(path) { if (path === '/overview') count++; return {} } }
+  const data = createData({ React, api, safe: p => p })
+  const render = async (auto = true) => { i = 0; data.useHub(true, auto); await settle() }
+  await render()
+  assert.equal(count, 1)
+  t.mock.timers.tick(8000); await settle(); await render()
+  assert.equal(count, 2, 'rearming after a timer must not fetch twice')
+  doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange'))
+  t.mock.timers.tick(8000); await settle(); await render()
+  assert.equal(count, 2)
+  doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange')); await settle(); await render()
+  assert.equal(count, 3, 'resume without waiting for an idle timer')
+  await render(false)
+  t.mock.timers.tick(16000); await settle()
+  assert.equal(count, 3)
+  for (const s of slots) s.cleanup?.()
+  doc.dispatchEvent(new Event('visibilitychange')); await settle()
+  assert.equal(count, 3)
+})
+
+
+test('hidden manual-only panels load once when first shown, including worker status', async t => {
+  const prev = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  const doc = Object.assign(new EventTarget(), { hidden: true })
+  globalThis.document = doc
+  t.after(() => { if (prev) Object.defineProperty(globalThis, 'document', prev); else delete globalThis.document })
+  const h = harness()
+  h.effects.length = 0
+  h.data.useHub(true, false)
+  h.data.useWorker(true, false)
+  const cleanups = h.effects.map(fn => fn())
+  assert.deepEqual(h.requests, [])
+  for (const hidden of [false, true, false]) {
+    doc.hidden = hidden; doc.dispatchEvent(new Event('visibilitychange')); await settle()
+  }
+  assert.equal(h.overviews(), 1)
+  assert.equal(h.requests.filter(p => p === dataStatusPath).length, 1)
+  for (const cleanup of cleanups) cleanup?.()
 })
