@@ -269,3 +269,29 @@ test('assembled nodes exchange ask/reply through the hub registry and serialized
   }
   assert.equal(hub.registry.listenerCount('botMessage'), 0)
 })
+
+test('paged team directory commits once, never exposing incomplete or stale pages', async t => {
+  const network = await createNetwork()
+  t.after(() => network.dispose())
+  const entries = Array.from({ length: 512 }, (_, i) => ({ id: `b${i % 16}`, name: 'Same', nodeId: `n${i >> 4}` }))
+  const page = (batch, index) => ({ page: { batch, index, total: 512 }, bots: entries.slice(index * 500, (index + 1) * 500),
+    ...(index === 0 ? { rooms: [{ id: 'shared' }], machines: [{ nodeId: 'n1' }] } : {}) })
+  const published = []
+  network.on('directory', d => published.push(d.bots.length))
+  network.receiveDirectory({ bots: [from] })
+  network.receiveDirectory(page('old', 0))
+  network.receiveDirectory(page('new', 0))
+  network.receiveDirectory(page('old', 1))
+  assert.equal(network.directory().length, 1)
+  network.receiveDirectory(page('new', 1))
+  network.receiveDirectory(page('new', 1))
+  assert.deepEqual(published, [1, 512])
+  assert.equal(network.rooms()[0].id, 'shared')
+  assert.equal(network.machines()[0].nodeId, 'n1')
+  assert.equal(new Set(network.directory().map(b => `${b.nodeId}/${b.id}`)).size, 512)
+  network.receiveDirectory(page('partial', 0))
+  network.receiveDirectory({ bots: [] })
+  network.receiveDirectory(page('partial', 1))
+  assert.deepEqual(published, [1, 512, 0])
+  assert.ok(protocol.nodeCaps([]).includes('bot-directory-pages/1'))
+})

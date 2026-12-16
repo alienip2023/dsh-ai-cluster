@@ -414,6 +414,7 @@ test('buildNodeHello：形状正确且能过 validateHello', (t) => {
     'machine-identity/1',
     'bot-locate/1',
     'bot-move/1',
+    'bot-directory-pages/1',
     ...(process.platform === 'win32' ? ['desktop', 'gui'] : []),
   ])
 
