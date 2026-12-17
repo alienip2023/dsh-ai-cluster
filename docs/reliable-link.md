@@ -76,3 +76,9 @@
   主控自己与中继重连后的**目录回放**不算节点重连（节点很可能还持有会话），照常加密发送；节点若确实丢了会话会回 `e2e-not-ready`，随后重新协商，可靠通道在 `e2eEstablished` 后补发。
 - 节点丢弃加密的 `bot/turn` 时，bridge-down 结果按信封 id 找回真正的 exchangeId（LRU 512）。
 - `bot/assign` 转发失败退回发送方（`reason: 'send-failed'`），W3 删除 `bot/assign` 前的止血。
+
+## 突发消息的持久化
+
+`postAsync` 接受与 `post` 相同的参数并返回 Promise。同一事件循环中的待发消息共享原子写入，写入成功后才发送。接收方批量写入已处理消息的收据，写入成功后才 ACK。写入失败会拒绝待发 Promise，并保留发送方重试所需状态。
+
+DS-Bot 优先等待 `postAsync`，兼容旧版 AC 时继续使用 `post`。同步 `post` 保留调用返回前写入的语义。节点转发使用相同的批量接口，断线重放保持原消息 ID。`flush()` 提交尚未写入的批次。

@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { createReliableLink, REL_ACK, REL_FRAME } from '../lib/reliable-link.js'
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'ac-durable-batch-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'store.json')
+  const disk = () => JSON.parse(readFileSync(file, 'utf8'))
+  return { dir, file, disk }
+}
+
+test('async fleet enqueues share durable storage before any frame leaves', async t => {
+  const { file, disk } = fixture(t)
+  let writes = 0
+  const sent = []
+  const link = createReliableLink({ self: 'hub', file, ready: () => true,
+    send(peer, type, data) {
+      assert.ok(disk().out[data.rid], 'enqueue must be on disk before send')
+      sent.push([peer, type, data.rid])
+      return true
+    } })
+  link.post('offline', 'test/sentinel', { toJSON() { writes++; return {} } }, { rid: 'sentinel' })
+  sent.length = 0
+  writes = 0
+  const promises = Array.from({ length: 128 }, (_, i) => link.postAsync(`node${i % 16}`, 'work/handoff', { i }, { rid: `r${i}` }))
+  assert.equal(sent.length, 0)
+  link.peerReady('node0')
+  link.tick()
+  assert.equal(sent.filter(([, , rid]) => rid !== 'sentinel').length, 0)
+  await Promise.all(promises)
+  assert.equal(sent.filter(([, , rid]) => rid !== 'sentinel').length, 128)
+  assert.ok(writes <= 3, `128 enqueues used ${writes} checkpoints`)
+  assert.equal(Object.keys(disk().out).length, 129)
+  t.diagnostic(`128 enqueues checkpoint count ${writes}`)
+  link.flush()
+})
+
+test('parallel receipts share a checkpoint and ACK only after durable recording', async t => {
+  const { file, disk } = fixture(t)
+  let writes = 0, handled = 0, acked = 0
+  const link = createReliableLink({ self: 'hub', file, ready: () => false,
+    deliver() { handled++ }, send(peer, type, data) {
+      assert.equal(type, REL_ACK)
+      assert.ok(Object.hasOwn(disk().seen, data.rid))
+      acked++
+      return true
+    } })
+  link.post('offline', 'test/sentinel', { toJSON() { writes++; return {} } }, { rid: 'sentinel' })
+  writes = 0
+  const frames = Array.from({ length: 128 }, (_, i) => ({ rid: `in${i}`, type: 'work/result', data: {} }))
+  const results = frames.map(frame => link.receive('node', REL_FRAME, frame))
+  await Promise.resolve()
+  assert.equal(acked, 0)
+  assert.equal(await link.receive('node', REL_FRAME, frames[0]), 'in-flight')
+  await Promise.all(results)
+  assert.equal(handled, 128)
+  assert.equal(acked, 128)
+  assert.equal(writes, 1)
+  assert.equal(await link.receive('node', REL_FRAME, frames[0]), 'duplicate')
+  assert.equal(handled, 128)
+})
+
+test('failed batched admissions send nothing and can reuse the same ids', async t => {
+  const { dir } = fixture(t)
+  const blocked = join(dir, 'blocked')
+  const link = createReliableLink({ self: 'hub', file: join(blocked, 'store.json'), ready: () => true,
+    send() { assert.fail('uncommitted frame sent') } })
+  writeFileSync(blocked, '')
+  const results = await Promise.allSettled(Array.from({ length: 8 }, (_, i) => link.postAsync('offline', 'work/handoff', {}, { rid: `r${i}` })))
+  assert.ok(results.every(result => result.status === 'rejected'))
+  assert.deepEqual(link.pending(), [])
+  renameSync(blocked, join(dir, 'unblocked'))
+  const rid = await link.postAsync('offline', 'work/handoff', {}, { rid: 'r0' })
+  assert.equal(rid, 'r0')
+})
+
+test('flush commits pending asynchronous sends and duplicate enqueues send only once', async t => {
+  const { file, disk } = fixture(t)
+  let sends = 0
+  const link = createReliableLink({ self: 'hub', file, ready: () => true, send() { sends++; return true } })
+  const a = link.postAsync('node', 'work/handoff', {}, { rid: 'same' })
+  const b = link.postAsync('node', 'work/handoff', {}, { rid: 'same' })
+  link.flush()
+  assert.ok(disk().out.same)
+  assert.deepEqual(await Promise.all([a, b]), ['same', 'same'])
+  assert.equal(sends, 1)
+})
+
+test('synchronous API remains durable alongside a pending batch', async t => {
+  const { file, disk } = fixture(t)
+  const link = createReliableLink({ self: 'hub', file, ready: () => false, send() {} })
+  const pending = link.postAsync('node', 'work/handoff', {}, { rid: 'pending' })
+  assert.equal(link.post('node', 'work/handoff', {}, { rid: 'pending' }), 'pending')
+  assert.ok(disk().out.pending)
+  await pending
+  link.flush()
+})
