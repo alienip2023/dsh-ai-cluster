@@ -125,7 +125,7 @@ function prepare(inst) {
   const fresh = !existsSync(pkgPath) || readFileSync(pkgPath, 'utf8') !== pkg
   writeFileSync(pkgPath, pkg)
   writeFileSync(join(inst.profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
-  writeFileSync(join(inst.home, 'bench.patch.yml'), inst.patch)
+  writeFileSync(join(inst.home, 'bench.patch.yml'), inst.patch, { mode: 0o600 })
   if (fresh || !existsSync(join(inst.profile, 'node_modules', 'ds-bot'))) {
     const r = spawnSync('pnpm', ['install', '--silent'], { cwd: inst.profile, env: { ...process.env, DSH_HOME: inst.home }, encoding: 'utf8' })
     if (r.status !== 0) throw new Error(`pnpm install failed for ${inst.id}: ${r.stderr || r.stdout}`)
@@ -146,6 +146,7 @@ async function start(opts) {
   writeFileSync(join(plan.dir, 'plan.json'), JSON.stringify({ ...plan, instances: plan.instances.map((instance) => {
     const rest = { ...instance }
     delete rest.packageJson
+    delete rest.patch // contains the unredacted enrollment credential
     return { ...rest, ac: { ...rest.ac, token: rest.ac.token ? '***' : undefined, nodeToken: rest.ac.nodeToken ? '***' : undefined } }
   }) }, null, 2))
 
@@ -162,7 +163,7 @@ async function start(opts) {
     if (alive(readPid(pid))) continue
     const log = join(inst.home, 'web.log')
     rmSync(log, { force: true })
-    launch(cli, ['--profile', 'web', '--patch', join(inst.home, 'bench.patch.yml'), '--no-open', '--port', String(inst.webPort)], {
+    launch(cli, ['--profile', 'web', '--patch', join(inst.home, 'bench.patch.yml'), '--no-open', '--host', '127.0.0.1', '--port', String(inst.webPort)], {
       env: inst.env, cwd: inst.home, log, pid,
     })
     const ready = await waitFor(() => existsSync(log) && /dsh web: http/.test(readFileSync(log, 'utf8')), 120_000)
@@ -181,7 +182,7 @@ export async function restartInstance(plan, id) {
   const cli = process.env.DSH_CLI ?? APP_CLI
   const log = join(inst.home, 'web.log')
   rmSync(log, { force: true })
-  launch(cli, ['--profile', 'web', '--patch', join(inst.home, 'bench.patch.yml'), '--no-open', '--port', String(inst.webPort)], {
+  launch(cli, ['--profile', 'web', '--patch', join(inst.home, 'bench.patch.yml'), '--no-open', '--host', '127.0.0.1', '--port', String(inst.webPort)], {
     env: real.env, cwd: inst.home, log, pid: pidFile(inst, 'web'),
   })
   const ready = await waitFor(() => existsSync(log) && /dsh web: http/.test(readFileSync(log, 'utf8')), 120_000)

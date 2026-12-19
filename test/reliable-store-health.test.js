@@ -32,10 +32,13 @@ test('fleet ACKs share a checkpoint without delaying durable sends or receipts',
   const file = join(dir, 'outbox.json')
   const disk = () => JSON.parse(readFileSync(file, 'utf8'))
   let writes = 0
-  const link = createReliableLink({ self: 'hub', file, ready: () => false, send() {}, deliver() {} })
+  const sent = new Set()
+  const link = createReliableLink({ self: 'hub', file, ready: () => true,
+    send(peer, type, frame) { sent.add(frame.rid); return true }, deliver() {} })
   // A sentinel serialized with each checkpoint counts actual writes without mocking fs.
   link.post('offline', 'test/msg', { toJSON() { writes++; return {} } }, { rid: 'keep' })
   for (let i = 0; i < 64; i++) link.post(`n${i % 16}`, 'test/msg', {}, { rid: `id-${i}` })
+  assert.equal(sent.size, 65) // including the sentinel whose ACK arrives separately
   writes = 0
   const acks = Array.from({ length: 64 }, (_, i) => link.receive(`n${i % 16}`, 'rel/ack', { rid: `id-${i}` }))
   await Promise.all(acks)

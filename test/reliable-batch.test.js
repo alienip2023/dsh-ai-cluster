@@ -100,6 +100,25 @@ test('synchronous API remains durable alongside a pending batch', async t => {
   link.flush()
 })
 
+test('offline admission and restart reject stale ACKs until the first transmission', async t => {
+  const { file, disk } = fixture(t)
+  let online = false
+  const sent = []
+  const create = () => createReliableLink({ self: 'hub', file, ready: () => online,
+    send(peer, type, frame) { sent.push([peer, type, frame.rid]); return true }, deliver() {} })
+  const first = create()
+  const rid = await first.postAsync('worker', 'work/result', { id: 'task' })
+  await first.receive('worker', REL_ACK, { rid })
+  assert.equal(disk().out[rid].tries, 0)
+  const restarted = create()
+  await restarted.receive('worker', REL_ACK, { rid })
+  online = true
+  restarted.peerReady('worker')
+  assert.deepEqual(sent, [['worker', REL_FRAME, rid]])
+  await restarted.receive('worker', REL_ACK, { rid })
+  assert.deepEqual(disk().out, {})
+})
+
 test('a stale ACK during admission cannot silently discard the pending work result', async t => {
   const { file, disk } = fixture(t)
   const sent = []
