@@ -328,9 +328,10 @@ test('an adapter update during a probe discards the old result even if the servi
     await waitFor(() => releaseOld !== undefined)
     llm.listModels = async () => [{ id: 'new-model' }]
     listeners.get('llm/adapters-updated')()
-    releaseOld([{ id: 'old-model' }])
-
+    // A hung old service must not delay its replacement until the 4s deadline.
     await waitFor(() => results.length > 0)
+    releaseOld([{ id: 'old-model' }])
+    await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(results.map(result => result.models[0].id), ['new-model'])
     assert.equal(refresher.getResourceModels().models[0].id, 'new-model')
   } finally {

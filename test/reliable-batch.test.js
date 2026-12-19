@@ -45,7 +45,7 @@ test('parallel receipts share a checkpoint and ACK only after durable recording'
   const link = createReliableLink({ self: 'hub', file, ready: () => false,
     deliver() { handled++ }, send(peer, type, data) {
       assert.equal(type, REL_ACK)
-      assert.ok(Object.hasOwn(disk().seen, data.rid))
+      assert.ok(Object.hasOwn(disk().seen, '\0' + JSON.stringify([peer, data.rid])))
       acked++
       return true
     } })
@@ -98,4 +98,34 @@ test('synchronous API remains durable alongside a pending batch', async t => {
   assert.ok(disk().out.pending)
   await pending
   link.flush()
+})
+
+test('a stale ACK during admission cannot silently discard the pending work result', async t => {
+  const { file, disk } = fixture(t)
+  const sent = []
+  const link = createReliableLink({ self: 'worker', file, ready: () => true,
+    send(peer, type, frame) { sent.push([peer, type, frame.rid]); return true }, deliver() {} })
+  const rid = 'result-retry'
+  const admission = link.postAsync('hub', 'work/result', { id: 'work' }, { rid })
+  await link.receive('hub', REL_ACK, { rid })
+  assert.equal(await admission, rid)
+  assert.deepEqual(sent, [['hub', REL_FRAME, rid]])
+  assert.equal(disk().out[rid].type, 'work/result')
+  await link.receive('hub', REL_ACK, { rid })
+  assert.deepEqual(disk().out, {})
+})
+
+test('authenticated origins do not share receipts, even across a restart or hub fallback', async t => {
+  const { file } = fixture(t)
+  const received = []
+  const open = () => createReliableLink({ self: 'target', file, ready: () => false, deliver: m => received.push(m.from), send: () => true })
+  const link = open()
+  const frame = { rid: 'same', type: 'work/result', from: 'a' }
+  assert.deepEqual(await Promise.all(['a', 'b'].map(id => link.receive(id, REL_FRAME, frame))), ['delivered', 'delivered'])
+  assert.equal(await open().receive('hub', REL_FRAME, frame), 'duplicate')
+  assert.deepEqual(received, ['a', 'b'])
+  assert.throws(() => link.post('a', 'work/result', {}, { rid: '' }), /invalid rid/)
+  const pending = link.postAsync('a', 'work/result', {}, { rid: 'outgoing' })
+  await assert.rejects(link.postAsync('b', 'work/result', {}, { rid: 'outgoing' }), /another route/)
+  await pending
 })

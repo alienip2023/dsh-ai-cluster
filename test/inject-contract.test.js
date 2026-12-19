@@ -137,7 +137,7 @@ test('tools 缺失的日志要提示怎么修（改 inject）', () => {
 
 /* ─────────────── 4. 反向验证：真的会抛 ─────────────── */
 
-test('回归：applyHub 在缺 tools 的 inject 下**不再抛错**（容错生效）', async () => {
+test('回归：applyHub 在缺 tools 的 inject 下**不再抛错**（容错生效）', async t => {
   const { applyHub } = await import(new URL('../lib/hub/index.js', import.meta.url).href)
 
   // 模拟 cordis：只有声明过的服务可属性访问
@@ -172,6 +172,7 @@ test('回归：applyHub 在缺 tools 的 inject 下**不再抛错**（容错生�
   // 缺 tools：应该**不抛**，只是没有工具
   const ctxA = makeCtx(['webServer'])
   const hA = applyHub(ctxA, { role: 'hub', nodeToken: 'nt_x' })
+  t.after(() => hA.disposeAll())
   assert.ok(hA, '缺 tools 时 applyHub 仍应返回句柄（不抛）')
   assert.equal(ctxA.registered.tools.length, 0, '缺 tools 时应没有工具')
   assert.ok(ctxA.registered.routes.length > 0, '缺 tools 时路由仍应注册')
@@ -180,6 +181,7 @@ test('回归：applyHub 在缺 tools 的 inject 下**不再抛错**（容错生�
   // 只注册高级工具；齐全的 inject 下它们必须注册，核心工具由插件层补齐。
   const ctxB = makeCtx(['webServer', 'tools', 'systemPrompt'])
   const hB = applyHub(ctxB, { role: 'hub', nodeToken: 'nt_x' })
+  t.after(() => hB.disposeAll())
   assert.ok(ctxB.registered.tools.length > 0, 'inject 齐全时 applyHub 应注册高级工具')
   const { registerClusterTools } = await import(new URL('../src/tools/register.js', import.meta.url).href)
   registerClusterTools({ ctx: ctxB, registry: hB.registry, pulls: hB.pulls, log: () => {}, defaults: {}, sessionGate: hB.sessionGate })

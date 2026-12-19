@@ -163,7 +163,7 @@ test('config template matches the keys /setup/apply writes and keeps placeholder
   const t = settingsConfigTemplate('worker', Object.assign(settingsEmptyForm(), { relayUrl: 'ws://r/relay' }))
   assert.match(t, /role: worker/)
   assert.match(t, /relayUrl: 'ws:\/\/r\/relay'/)
-  assert.match(t, /token: '<接入口令>'/)
+  assert.match(t, /nodeToken: '<接入口令>'/)
   const d = settingsConfigTemplate('worker', { transportMode: 'direct', hubUrl: '' })
   assert.match(d, /hubUrl: '<主机地址:端口>'/)
   assert.match(d, /nodeToken: '<入网口令>'/)

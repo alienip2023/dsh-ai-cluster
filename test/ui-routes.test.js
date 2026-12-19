@@ -272,7 +272,8 @@ async function setup(t, { root, relay, uiPullRoot, connection, nodeId = 'ui-work
   }
 
   // stateDir 必须落在临时目录（同 hub-worker-e2e，防审计写进用户真实状态目录）
-  const hubConfig = { role: 'hub', systemPrompt: false, stateDir: path.join(root, 'hub-state'), relay: { url: relay.url, token: relay.hubToken } }
+  // These tests exercise the webServer routes, not the separate LAN listener.
+  const hubConfig = { role: 'hub', listenPort: 0, systemPrompt: false, stateDir: path.join(root, 'hub-state'), relay: { url: relay.url, token: relay.hubToken } }
   if (uiPullRoot !== undefined) hubConfig.uiPullRoot = uiPullRoot
   if (nodeToken !== undefined) hubConfig.nodeToken = nodeToken
   const hub = applyHub(hubCtx.ctx, hubConfig)
@@ -306,6 +307,7 @@ async function setup(t, { root, relay, uiPullRoot, connection, nodeId = 'ui-work
       /* 已释放 */
     }
     try {
+      await hub.disposeAll()
       hubCtx.dispose()
     } catch {
       /* 已释放 */
@@ -985,14 +987,16 @@ test('UI 路由：uiEnabled=false 时不注册任何 UI 路由', async (t) => {
     return () => server.__exact.delete(route.path)
   }
 
-  applyHub(hubCtx.ctx, {
+  const hub = applyHub(hubCtx.ctx, {
     role: 'hub',
+    listenPort: 0,
     systemPrompt: false,
     uiEnabled: false,
     relay: { url: relay.url, token: relay.hubToken },
   })
 
   t.after(async () => {
+    await hub.disposeAll()
     hubCtx.dispose()
     await new Promise((r) => {
       server.closeAllConnections?.()

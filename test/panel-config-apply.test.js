@@ -287,3 +287,30 @@ test('手写冲突 409；force 才覆盖并记日志', async () => {
 test('正在用的 profile 没有被这个文件碰到', () => {
   if (existsSync(LIVE)) assert.equal(stamp(LIVE), liveBefore, '测试不得改正在用的 profile')
 })
+
+test('VPS: a new relay cannot inherit a token; workers persist an enrollment token, not a hub token', async () => {
+  const seed = initialPatch()
+  const body = { role: 'hub', transportMode: 'relay', relayUrl: 'wss://relay.example.org/relay' }
+  const remote = await apply(seed, body, { remoteAddress: '192.0.2.1' })
+  assert.equal(remote.res.status, 403)
+  assert.equal(readFileSync(remote.file, 'utf8'), seed)
+  const denied = await apply(seed, body)
+  assert.equal(denied.res.status, 400)
+  assert.equal(readFileSync(denied.file, 'utf8'), seed)
+  for (const role of ['hub', 'worker']) {
+    const { file, res } = await apply(seed, { ...body, role, hubToken: 'test-enrollment' })
+    assert.equal(res.status, 200)
+    const patch = readFileSync(file, 'utf8')
+    const instance = JSON.parse(readFileSync(res.body.instanceFile, 'utf8'))
+    assert.equal(instance.relayUrl, body.relayUrl)
+    assert.equal(res.raw.includes('test-enrollment'), false)
+    if (role === 'worker') {
+      assert.match(patch, /nodeToken: 'test-enrollment'/)
+      assert.equal(instance.nodeToken, 'test-enrollment')
+      assert.notEqual(instance.relay?.token, 'test-enrollment')
+    } else {
+      assert.equal(instance.relay.url, body.relayUrl)
+      assert.equal(instance.relay.token, 'test-enrollment')
+    }
+  }
+})

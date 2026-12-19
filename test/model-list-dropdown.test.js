@@ -193,6 +193,26 @@ test('#27-3：真 RESOURCE 帧 → 字段级清洗 + 独立封顶，efforts 一�
   ])
 })
 
+test('Worker 启动期间保留 Hub 目录，连续确认 LLM 缺失后才清空', async () => {
+  const registry = new NodeRegistry({ log() {}, relay: { ready: true, send: () => true } })
+  ingestResource({ models: { models: [{ provider: 'p', id: 'm', name: 'Model' }] } }, registry)
+  let done
+  const refresher = createModelRefresher({ get: () => undefined, logger: { warn() {} } }, {
+    allEmptyRetryLimit: 2, retryMs: 1e9, onResult: () => done(),
+  })
+  const report = async () => {
+    await new Promise(resolve => { done = resolve; refresher.refresh() })
+    const { models, status } = refresher.getModelCatalogState()
+    return ingestResource({ models, modelsStatus: status }, registry).models.map(model => model.id)
+  }
+  try {
+    assert.deepEqual(await report(), ['m'])
+    assert.deepEqual(await report(), [])
+  } finally {
+    refresher.dispose()
+  }
+})
+
 test('#27-3：确认 LLM 服务消失后以空目录清除 Hub 缓存，临时探测失败保留目录', async () => {
   let available = true
   let failProviders = false
@@ -353,4 +373,17 @@ test('#27 安全：全链路不得出现 apiKeyEnv / baseURL 的上报', () => {
   const iseg = ig.slice(ii, ii + 1400)
   assert.ok(!/apiKeyEnv/.test(iseg), 'hub 侧不得接收 apiKeyEnv')
   assert.ok(!/baseURL/.test(iseg), 'hub 侧不得接收 baseURL')
+})
+
+test('a failing catalog observer cannot block later adapter refreshes', async t => {
+  let count = 0
+  const r = createModelRefresher(fakeCtx({ providers: ['p'], listModels: async () => [{ id: 'm' }] }), {
+    onResult() { if (++count === 1) throw new Error('observer disconnected') },
+  })
+  t.after(() => r.dispose())
+  for (let i = 0; i < 2; i++) {
+    r.refresh()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(count, 2)
 })

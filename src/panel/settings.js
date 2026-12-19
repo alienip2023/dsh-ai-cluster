@@ -107,6 +107,7 @@ export function settingsUrlProblem(value, opts) {
   try { u = new URL(s) } catch { return '地址格式不对' }
   const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase()
   if (host === '') return '地址里没有主机名'
+  if (u.username || u.password || u.hash || u.search) return '地址不能含凭证、查询参数或片段，请单独填写口令'
   if (host === '0.0.0.0' || host === '::') return '不能用 0.0.0.0，请填具体的局域网 / Tailscale IP'
   if (opts && opts.noLoopback && (host === 'localhost' || /^127\./.test(host) || host === '::1')) {
     return '副机不能连 localhost / 127.0.0.1（那是它自己），请填主机的局域网 / Tailscale IP'
@@ -258,7 +259,8 @@ export function settingsConfigTemplate(role, form) {
     const url = f.relayUrl.trim() || '<中继地址>'
     lines.push('    relayUrl: ' + q(url))
     if (r !== 'worker' && f.hubUrl.trim() !== '') lines.push('    hubUrl: ' + q(f.hubUrl.trim()))
-    lines.push('    relay:', '      url: ' + q(url), '      token: ' + q(f.token.trim() || (r === 'worker' ? '<接入口令>' : '<中继口令>')))
+    if (r === 'worker') lines.push('    nodeToken: ' + q(f.token.trim() || '<接入口令>'))
+    else lines.push('    relay:', '      url: ' + q(url), '      token: ' + q(f.token.trim() || '<中继口令>'))
   }
   return lines.join('\n')
 }
@@ -525,20 +527,20 @@ export function createSettings(core) {
     return h('div', { className: 'dra-col' },
       h('div', { className: 'dra-field st-group st-pad' },
         h('span', { className: 'dra-field-label' }, '连接方式'),
-        h(Seg, { label: '连接方式', value: f.transportMode, options: [['relay', '中继（relay）'], ['direct', '直连（direct）']], onChange: (v) => set('transportMode', v) }),
+        h(Seg, { label: '连接方式', value: f.transportMode, options: [['relay', 'VPS 云中继'], ['direct', '局域网 / 直连']], onChange: (v) => set('transportMode', v) }),
         h('span', { className: 'dra-hint' }, direct
           ? (plan.role === 'worker' ? '直连：这台副机主动连主机，主机端口必须能被这里访问；主机在 NAT 后请改用中继。' : '直连：副机主动连这台主机，本机端口必须能被副机访问；在 NAT 后请改用中继。')
-          : '中继：双方都连到同一个中继服务，主机或副机在 NAT 后也能用。需要中继地址和口令。')),
+          : 'VPS 中继：在云端部署中继并配置 TLS，两端填同一个 WSS 地址。只需开放中继的 443 端口，不要公开 DSH 面板。')),
       h('div', { className: 'dra-form st-group st-pad' },
         direct
           ? h(Field, { label: plan.hubUrlLabel + (plan.requireHubUrl ? ' · 必填' : ''), wide: true, hint: errHint(errors, 'hubUrl', plan.requireHubUrl ? '例：ws://主机IP:19387/api/remote-agent/node' : '例：http://192.168.1.10:19387') },
             textInput(f.hubUrl, (v) => set('hubUrl', v), { placeholder: plan.requireHubUrl ? 'ws://主机IP:19387/api/remote-agent/node' : 'http://192.168.1.10:19387', 'aria-invalid': errors.hubUrl ? 'true' : undefined }))
           : [
-            h(Field, { key: 'relay', label: plan.relayUrlLabel + (plan.requireRelayUrl ? ' · 必填' : ''), wide: true, hint: errHint(errors, 'relayUrl', '请填具体的局域网 / Tailscale IP，不能用 0.0.0.0 或 localhost') },
-              textInput(f.relayUrl, (v) => set('relayUrl', v), { placeholder: 'ws://192.168.1.10:8890/relay', 'aria-invalid': errors.relayUrl ? 'true' : undefined })),
+            h(Field, { key: 'relay', label: plan.relayUrlLabel + (plan.requireRelayUrl ? ' · 必填' : ''), wide: true, hint: errHint(errors, 'relayUrl', '公网请使用 wss://域名/relay。更换地址时请重新填写对应口令。') },
+              textInput(f.relayUrl, (v) => set('relayUrl', v), { placeholder: 'wss://relay.example.com/relay', 'aria-invalid': errors.relayUrl ? 'true' : undefined })),
             plan.role === 'worker' ? null : h(Field, { key: 'hub', label: plan.hubUrlLabel, wide: true, hint: errHint(errors, 'hubUrl', '') },
               textInput(f.hubUrl, (v) => set('hubUrl', v), { placeholder: 'http://192.168.1.10:19387', 'aria-invalid': errors.hubUrl ? 'true' : undefined })),
-            h(Field, { key: 'token', label: plan.tokenLabel, wide: true, hint: errHint(errors, 'token', '口令不会回显；留空表示沿用已设置的口令。') },
+            h(Field, { key: 'token', label: plan.tokenLabel, wide: true, hint: errHint(errors, 'token', plan.role === 'worker' ? '请用主机签发的接入口令，不要填写主机管理口令。' : '填写 VPS 中继的主机口令，切勿分发给副机。') },
               h('input', { className: 'dra-input dra-mono', type: 'password', value: f.token, placeholder: tokenPlaceholder, autoComplete: 'new-password', 'aria-invalid': errors.token ? 'true' : undefined, onChange: (e) => set('token', e.target.value) })),
           ]),
       direct && plan.role === 'worker' ? h('div', { className: 'dra-hint st-foot' }, '直连模式的入网口令由主机生成（主机面板 → 设置 → 入网口令），这里不写副机侧口令；可用配对码里的 pair 字段或 dsh-remote-setup 写入。') : null,

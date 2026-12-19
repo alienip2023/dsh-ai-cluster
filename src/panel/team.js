@@ -818,7 +818,7 @@ export function createTeam(core) {
     const rows = view.state === 'ok' ? teamMemEntryRows(view.data) : []
     const status = view.state === 'missing' ? view.status : scopes.status
     if (missing) {
-      return h(Banner, { title: '记忆接口不可用（' + teamMemMissing + '）' }, 'ds-bot 没有响应 /api/bot 的记忆端点' + (status ? '（HTTP ' + status + '）' : '') + '；团队记忆在这里读不到。')
+      return h(Banner, { title: '记忆接口不可用（' + teamMemMissing + '）' }, 'Cluster-Bot 没有响应 /api/bot 的记忆端点' + (status ? '（HTTP ' + status + '）' : '') + '；团队记忆在这里读不到。')
     }
     return h('div', { className: 'dra-col' },
       h(Field, { label: '记忆范围' },

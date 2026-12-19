@@ -863,7 +863,7 @@ export function createFleet(core) {
     return node?.dsBotVersion || '未上报'
   }
   function DsBotVersionBadge(p) {
-    return h(Badge, null, 'DS Bot ' + dsBotVersionText(p.node))
+    return h(Badge, null, 'Cluster-Bot ' + dsBotVersionText(p.node))
   }
   function BacklogBadge(p) {
     const b = fleetBacklog(p.node)
@@ -1096,7 +1096,7 @@ export function createFleet(core) {
       h('div', { className: 'fl-live', 'aria-live': 'polite', 'aria-atomic': 'true' }, announce),
       lost ? h('div', { className: 'dra-hint dra-warn' }, '已固定的机器不在最新列表中') : null,
       h('div', { className: 'fl-table-wrap' }, h('table', { className: 'fl-table', 'aria-label': '机器列表' },
-        h('thead', null, h('tr', null, ['机器', '状态', '连接', '延迟', '任务', 'AC 版本', 'DS Bot 版本', '待送达', '对等', '操作'].map((t, i) => h('th', { key: i, scope: 'col' }, t)))),
+        h('thead', null, h('tr', null, ['机器', '状态', '连接', '延迟', '任务', 'AC 版本', 'Cluster-Bot 版本', '待送达', '对等', '操作'].map((t, i) => h('th', { key: i, scope: 'col' }, t)))),
         h('tbody', null, models.map((m) => {
           const n = hub.nodes.find((x) => x.nodeId === m.id)
           return h('tr', { key: m.id, className: pin === m.id ? 'pinned' : '' },
