@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-`dsh-ai-cluster` 0.4.41-rc.28 is a DSH plugin. The hub uses the AI Cluster Control panel to view nodes and assign tasks. Workers run tasks in their own workspaces and send back the results. The protocol version remains **1**.
+`dsh-ai-cluster` 0.5.0 is a DSH plugin. The hub uses the AI Cluster Control panel to view nodes and assign tasks. Workers run tasks in their own workspaces and send back the results. The protocol version remains **1**.
 
 **Operating mode**: choose on first opening Overview. Standalone is the default. Both plugins share a choice per DSH_HOME. Existing configured roles, connection addresses and pairings are retained. Use **Switch operating mode** to change it, finish pending work and receipts, then restart DSH.
 

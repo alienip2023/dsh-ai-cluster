@@ -468,3 +468,29 @@ for (const mode of ['tcp', 'memory']) test(`one hub and two assembled workers us
   registry.revokePeer('b')
   await until(() => contexts[0].get('remote-agent:peer-direct').snapshot().peers.length === 0, 'revoked node leaves the directory')
 })
+
+test('failed direct dial immediately releases only that peer’s waiting work via hub in FIFO order', async t => {
+  const { attachNodeReliable } = await import('../lib/reliable-wire.js')
+  const network = {}
+  const transport = new EventEmitter()
+  transport.online = true
+  const sent = []
+  const peers = createPeerRouter({
+    nodeId: 'a', onDialFailed: id => detach.dialFailed(id),
+    makeLink: opts => Object.assign(new EventEmitter(), opts, {
+      async ready() { this.state = 'failed'; throw new Error('refused') },
+      stop() {},
+    }),
+  })
+  const detach = attachNodeReliable({ nodeId: 'a', network, transport, peers,
+    send: (_, frame) => { sent.push(frame.rid); return true } })
+  t.after(() => { detach(); peers.stop() })
+  peers.directory([{ nodeId: 'b', url: 'ws://127.0.0.1:1' }])
+  peers.credentials([{ nodeId: 'b', pairKey: 'fixture' }])
+  network.post('work/handoff', {}, { to: 'c', rid: 'other' })
+  network.post('work/handoff', {}, { to: 'b', rid: 'first' })
+  network.post('work/cancel', {}, { to: 'b', rid: 'second' })
+  assert.deepEqual(sent, ['other'])
+  await tick()
+  assert.deepEqual(sent, ['other', 'first', 'second'])
+})

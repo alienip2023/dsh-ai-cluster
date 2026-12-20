@@ -608,3 +608,26 @@ test('split masked binary frames grow geometrically and do not pin a large prefi
   socket.emit('close')
   assert.equal(conn.parser.partial, null)
 })
+
+test('a reconnect delivers frames coalesced with the upgrade before later data', { timeout: 3000 }, async t => {
+  const server = http.createServer()
+  let peer
+  server.on('upgrade', (req, socket, head) => {
+    socket.cork()
+    peer = acceptUpgrade(req, socket, head)
+    peer.send('handoff')
+    peer.send('result')
+    socket.uncork()
+    setImmediate(() => peer.send('next'))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { peer?.destroy(); server.close() })
+  const conn = await connect('ws://127.0.0.1:' + server.address().port)
+  t.after(() => conn.destroy())
+  const received = []
+  await new Promise(resolve => conn.on('message', bytes => {
+    received.push(bytes.toString())
+    if (received.length === 3) resolve()
+  }))
+  assert.deepEqual(received, ['handoff', 'result', 'next'])
+})

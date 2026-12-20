@@ -14,8 +14,8 @@ const inside = (dir, file) => file.startsWith(dir + path.sep)
 
 function references(text) {
   // Skip comments and ordinary literals before recognizing static imports,
-  // re-exports, literal dynamic imports, and module-relative asset URLs.
-  const tokens = /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|(?:\bimport\s*(?:\(\s*|\s+(?:[\w$*{},\s]+?\s+from\s*)?)|\bexport\s+(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s+from\s*|\bnew\s+URL\(\s*)(['"])(\.{1,2}\/[^'"\r\n]+)\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g
+  // re-exports, literal dynamic imports, require calls, and module-relative asset URLs.
+  const tokens = /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|(?:\bimport\s*(?:\(\s*|\s+(?:[\w$*{},\s]+?\s+from\s*)?)|\bexport\s+(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s+from\s*|\brequire\(\s*|\bnew\s+URL\(\s*)(['"])(\.{1,2}\/[^'"\r\n]+)\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g
   const result = []
   for (const match of text.matchAll(tokens)) {
     if (!match[2]) continue

@@ -295,3 +295,30 @@ test('paged team directory commits once, never exposing incomplete or stale page
   assert.deepEqual(published, [1, 512, 0])
   assert.ok(protocol.nodeCaps([]).includes('bot-directory-pages/1'))
 })
+
+test('the replay window cannot expire an ask still running on a slow node', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1000 })
+  const network = await createNetwork()
+  t.after(() => network.dispose())
+  let calls = 0
+  const gate = Promise.withResolvers()
+  network.onMessage(() => { calls++; return gate.promise })
+  const first = network.receiveMessage(message())
+  t.mock.timers.tick(61000)
+  const replay = network.receiveMessage(message())
+  gate.resolve()
+  await Promise.all([first, replay])
+  assert.equal(calls, 1)
+  await network.receiveMessage(message())
+  assert.equal(calls, 2)
+})
+
+test('duplicate team actions cannot displace a pending result or its timer', async t => {
+  const network = await createNetwork({ send: () => true })
+  t.after(() => network.dispose())
+  const input = { actor: to, requestId: 'pending', tool: 'list', args: '{}' }
+  const first = network.teamAct(input)
+  assert.equal((await network.teamAct(input)).ok, false)
+  network.receiveTeamActResult({ requestId: input.requestId, ok: true, text: 'done' })
+  assert.deepEqual(await first, { ok: true, text: 'done' })
+})
