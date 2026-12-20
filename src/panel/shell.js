@@ -72,7 +72,16 @@ export function createShell(core, data, mods, css) {
   function Panel() {
     /* 所有 hook 在任何条件 return 之前。 */
     const { boot, reload, applyRole } = data.useBoot()
-    const plan = shellRolePlan(boot.role)
+    const mode = boot.setup?.clusterMode
+    const standalone = mode?.active === 'standalone'
+    const plan = shellRolePlan(standalone ? '' : boot.role)
+    const [choosing, setChoosing] = React.useState(null)
+    const [saving, setSaving] = React.useState(false)
+    React.useEffect(() => {
+      if (typeof window === 'undefined' || !window.addEventListener) return undefined
+      window.addEventListener('dsh-cluster-mode', reload)
+      return () => window.removeEventListener('dsh-cluster-mode', reload)
+    }, [reload])
     const [autoRefresh, setAutoRefresh] = React.useState(true)
     const { hub, refresh: refreshHub } = data.useHub(boot.state === 'ready' && plan.hub, autoRefresh)
     const { worker, refresh: refreshWorker } = data.useWorker(boot.state === 'ready' && plan.worker, autoRefresh)
@@ -110,6 +119,27 @@ export function createShell(core, data, mods, css) {
     }
     const roleLabel = plan.both ? '同机' : plan.view === 'worker' ? '副机' : plan.view === 'hub' ? '主机' : '未配置'
 
+    const selectMode = async (clusterMode) => {
+      setSaving(true)
+      try {
+        await core.api.postPath('/api/remote-agent/setup/apply', { clusterMode })
+        await reload()
+        setChoosing(false)
+      } catch (err) { ui.alert(err.message || '保存失败') }
+      finally { setSaving(false) }
+    }
+    const modeBar = mode ? h('div', { key: 'mode', className: 'dra-head' },
+      h('span', { className: 'dra-badge acc' }, standalone ? '单机模式' : '联盟模式'),
+      mode.active !== mode.selected ? h('span', { role: 'status' }, '重启 DSH 后切换至' + (mode.selected === 'alliance' ? '联盟模式' : '单机模式')) : null,
+      h('span', { className: 'dra-spacer' }),
+      h('button', { className: 'dra-btn sm', disabled: saving, onClick: () => setChoosing(!(choosing ?? mode.firstRun)) }, '切换运行模式'),
+      (choosing ?? mode.firstRun) ? h(Banner, {
+        title: '选择运行模式 · 与 Cluster-Bot 共用',
+        actions: h('div', null,
+          h('button', { className: 'dra-btn sm', disabled: saving, onClick: () => selectMode('standalone') }, '单机模式（默认）'),
+          h('button', { className: 'dra-btn sm', disabled: saving, onClick: () => selectMode('alliance') }, '联盟模式')),
+      }, '单机仅在本机运行；联盟支持局域网和 VPS 协同。切换前请等待跨节点任务完成，重启 DSH 生效。') : null) : null
+
     const Toolbar = () => {
       return h('header', { key: 'tb', className: 'dra-head' },
         h('div', { className: 'dra-brand' }, h('i'), 'AI 集群控制'),
@@ -124,9 +154,11 @@ export function createShell(core, data, mods, css) {
 
     const frame = (children) => h(Root, { theme },
       h('style', null, css),
+      modeBar,
       children,
       h(Dialog, { dialog, onAnswer: answer }))
 
+    if (standalone) return frame(h(Banner, { title: 'AI 集群控制' }, '已停用联盟监听、设备发现和节点同步。'))
     if (switching || boot.state === 'setup') {
       return frame([
         Toolbar(),
