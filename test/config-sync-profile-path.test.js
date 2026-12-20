@@ -21,7 +21,7 @@ function setDshEnv(t, home) {
   })
 }
 
-function worker(t) {
+function worker(t, services = {}) {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'ra-config-profile-')))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   setDshEnv(t, home)
@@ -36,7 +36,7 @@ function worker(t) {
   t.mock.method(NodeTransport.prototype, 'send', (type, data) => { sent.push({ type, data }); return true })
   const dispose = applyWorker({
     logger: { info() {}, warn() {}, error() {}, debug() {} },
-    get() {}, provide() {},
+    get() {}, provide() {}, ...services,
   }, {
     nodeId: 'profile-test', stateDir: path.join(home, 'state'), roots: [home],
     resourceIntervalMs: 0, reposIntervalMs: 0,
@@ -104,4 +104,33 @@ test('unresolved worker profile returns a failure result and ACK without touchin
   assert.equal(readFileSync(stateFile, 'utf8'), state)
   assert.equal(existsSync(path.join(f.home, 'profiles')), false)
   assert.equal(existsSync(path.join(f.home, '.credentials.yaml')), false)
+})
+
+test('early pushes wait for host startup and use only the latest full snapshot and local roles', async (t) => {
+  const roles = { list: [{ id: 'writer', persona: 'seeded locally' }] }
+  const config = { chains: [{ id: 'Auto', label: 'Auto', entries: ['alpha/m'] }] }
+  let current = { chains: [] }
+  const f = worker(t, {
+    settings: { describe: () => [{ ns: 'llm-fallbacks', user: current, value: current }] },
+    llm: { listProviders: () => [{ id: 'FallbacksChain' }] },
+  })
+  process.env.DSH_PROFILE = 'web'
+  mkdirSync(f.web, { recursive: true })
+  const patch = path.join(f.web, 'cordis.patch.yml')
+  assert.equal(currentPatchFile(), patch)
+  const push = revision => f.push({
+    schema: 2, revision, providers: [],
+    plugins: [{ entryId: 'llm-fallbacks', config: { ...config, cooldownMs: revision } }],
+  })
+  await push(10)
+  await push(11)
+  assert.equal(existsSync(patch), false)
+  current = { ...config, roles, cooldownMs: 11 }
+  const acks = () => f.sent.filter(frame => frame.type === NODE_TO_HUB.CONFIG_ACK)
+  const until = Date.now() + 10000
+  while (!acks().length && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual(acks().map(({ data }) => [data.appliedRevision, data.shouldRestart]), [[11, false]])
+  assert.match(readFileSync(patch, 'utf8'), /seeded locally/)
+  await push(11)
+  assert.equal(acks()[1]?.data.stale, true)
 })
