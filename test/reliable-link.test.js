@@ -257,6 +257,36 @@ test('REL-7 backoff grows and is capped; seen ids are forgotten after their time
   assert.equal(hub.link.seenCount(), 0)
 })
 
+test('receipt expiry and capacity share one budget across restart and clock skew', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rel-expiry-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let at = 0
+  const open = () => createReliableLink({ self: 'hub', file: join(dir, 'q.json'),
+    now: () => at, seenTtlMs: 10, seenMax: 2, deliver() {}, send() {} })
+  let link = open()
+  const accept = rid => link.receive('n', REL_FRAME, { rid, type: 'x' })
+  await accept('expired')
+  at = 12
+  await accept('new')
+  at = 11
+  await accept('older')
+  link = open()
+  link.tick()
+  assert.equal(link.seenCount(), 2)
+  await accept('extra')
+  link.tick()
+  assert.equal(link.seenCount(), 2)
+  assert.equal(await accept('older'), 'delivered')
+  link.tick()
+  at = 22
+  link.tick()
+  assert.equal(link.seenCount(), 1)
+  assert.equal(await accept('new'), 'duplicate')
+  at++
+  link.tick()
+  assert.equal(open().seenCount(), 0)
+})
+
 test('REL-8 an inner type this side does not take is acked and dropped (never resent forever)', async () => {
   const n = net()
   const hub = n.node('hub', { accepts: t => t.startsWith('work/') })
