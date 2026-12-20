@@ -1,5 +1,5 @@
 /**
- * WebSocket 实现单元测试（lib/ws.js，冻结层，只测不改）。
+ * WebSocket 实现单元测试（lib/ws.js）。
  *
  * 覆盖：
  *   - 本地 http server + acceptUpgrade 与 connect 往返
@@ -15,7 +15,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import http from 'node:http'
 import net from 'node:net'
 import { MAX_CONTROL_FRAME_BYTES } from '../lib/protocol.js'
-import { acceptUpgrade, acceptKey, connect } from '../lib/ws.js'
+import { EventEmitter } from 'node:events'
+import { WSConnection, acceptUpgrade, acceptKey, connect } from '../lib/ws.js'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const OP = { CONT: 0x0, TEXT: 0x1, BINARY: 0x2, CLOSE: 0x8, PING: 0x9, PONG: 0xa }
@@ -553,4 +554,29 @@ test('acceptUpgrade：非 websocket 请求直接 destroy 并返回 undefined', a
 
   const r2 = acceptUpgrade({ headers: { upgrade: 'h2c', 'sec-websocket-key': 'x' } }, socket, Buffer.alloc(0))
   assert.equal(r2, undefined)
+})
+
+test('closed sockets release partial frames and bound tiny continuation storage', () => {
+  const socket = new EventEmitter()
+  const conn = new WSConnection(socket)
+  let reason
+  conn.on('error', error => { reason = error.message })
+  socket.emit('data', buildFrame({ fin: false, payload: Buffer.from('start') }))
+  const empty = buildFrame({ fin: false, opcode: OP.CONT })
+  for (let i = 0; i < 100; i++) socket.emit('data', empty)
+  assert.equal(conn.parser.frags.length, 1)
+  const next = buildFrame({ fin: false, opcode: OP.CONT, payload: Buffer.from('x') })
+  for (let i = 0; i < 8192; i++) socket.emit('data', next)
+  assert.match(reason, /too-many-fragments/)
+  assert.equal(conn.parser.frags.length, 0)
+  assert.equal(conn.parser.fragBytes, 0)
+  assert.equal(conn.closed, true)
+
+  const peer = new EventEmitter()
+  const second = new WSConnection(peer)
+  peer.emit('data', buildFrame({ fin: false, payload: Buffer.alloc(8192) }))
+  peer.emit('data', next.subarray(0, 2))
+  assert.ok(second.parser.buf.length)
+  peer.emit('close')
+  assert.equal(second.parser.buf.length + second.parser.fragBytes, 0)
 })

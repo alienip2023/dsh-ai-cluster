@@ -101,6 +101,27 @@ test('REL retries a failed receipt write before acknowledging and retains the re
   assert.equal(n.wire.filter(w => w.type === REL_ACK).length, 2)
 })
 
+test('REL retries orphaned receipts together after disk recovery, even without another delivery', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rel-orphan-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const blocked = join(dir, 'blocked')
+  const file = join(blocked, 'reliable.json')
+  const n = net()
+  const hub = n.node('hub', { file })
+  writeFileSync(blocked, '')
+  const receive = (link, rid) => link.receive('n11', REL_FRAME, { rid, type: 'test/echo' })
+  assert.deepEqual(await Promise.all(['one', 'two'].map(rid => receive(hub.link, rid))), ['failed', 'failed'])
+  hub.link.tick()
+  assert.equal(hub.link.seenCount(), 0)
+  renameSync(blocked, join(dir, 'former-blocker'))
+  hub.link.tick()
+  assert.equal(hub.link.seenCount(), 2)
+  assert.equal(n.wire.length, 0)
+  const restored = n.node('hub', { file })
+  for (const rid of ['one', 'two']) assert.equal(await receive(restored.link, rid), 'duplicate')
+  assert.equal(restored.handled.length, 0)
+})
+
 test('REL-3 a handler that fails is not acked; the message is sent again after its backoff and handled then', async () => {
   const n = net()
   let fail = true
