@@ -1,3 +1,4 @@
+import { withLocalRoles } from '../../lib/node/fallbacks.js'
 /**
  * L4-4 sync/config: hub-side config push (lib/hub/config-sync.js), node-side push handler and
  * request (lib/node/config-sync.js), and the revision hash both sides share
@@ -216,6 +217,11 @@ export function createConfigSync({ registry, source = null, log }) {
 // ======== from lib/node/config-sync.js ========
 const PI_ENTRY = 'llm-pi-ai'
 
+export function readSyncedDefault(dshHome) {
+  const ref = readJson(join(dshHome, 'config-sync.json'))?.lastPayload?.defaultModel
+  return typeof ref === 'string' ? ref : null
+}
+
 const REF_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 /** 明文里没有特殊字符的 token 原样写（与旧行为一致）；其它一律 JSON 引号，防 YAML 注入。 */
 const fmtRefValue = (v) => (/^[A-Za-z0-9._~+/=-]+$/.test(v) ? v : JSON.stringify(v))
@@ -292,6 +298,8 @@ function providerModelsDigest(models, provider) {
   const normalized = (models || []).filter((m) => m && typeof m.id === 'string').map((m) => stableJson(cleanPiModel(m))).sort()
   const base = sha16(stableJson(normalized))
   const extras = cleanPiProviderExtras(provider)
+  // The protocol changes the live adapter even with identical model IDs.
+  if (provider?.api && provider.api !== 'openai-completions') extras.api = provider.api
   return Object.keys(extras).length === 0 ? base : sha16(stableJson({ models: base, extras }))
 }
 
@@ -429,6 +437,22 @@ function checkCredentialsText(text, expectRefs, removedRefs) {
   return null
 }
 
+function piProviders(payload) {
+  const providers = Object.create(null)
+  for (const p of (payload.providers || [])) {
+    providers[p.id] = {
+      apiKeyEnv: p.apiKeyEnv || p.id.toUpperCase().replace(/[^A-Z0-9_]/g, '_') + '_API_KEY',
+      api: p.api || 'openai-completions',
+      baseURL: p.baseURL || '',
+      // 模型：id、name，以及通过校验的 contextWindow / maxTokens / input / reasoningEfforts（见 config-managed.js）。
+      // 这些字段原先被丢掉，节点上的模型因此读不了图片；provider 级只落 displayName / streamIdleTimeoutMs。
+      models: (p.models || []).filter((m) => m && typeof m.id === 'string').map(cleanPiModel),
+      ...cleanPiProviderExtras(p),
+    }
+  }
+  return providers
+}
+
 /**
  * 读取现有 cordis.patch.yml，替换主控托管的条目：llm-pi-ai（providers 段）以及 schema:2 的 plugins[]。
  * 保留 remote-agent 与 agent-preset-registry 等其他条目和注释（逐字节）。
@@ -444,18 +468,7 @@ function mergePatch(patchPath, payload, managed = {}) {
   const broken = validatePatchYaml(existing)
   if (broken) throw new ConfigSyncError('patch-existing-invalid', 'line ' + broken.line)
 
-  const providers = {}
-  for (const p of (payload.providers || [])) {
-    providers[p.id] = {
-      apiKeyEnv: p.apiKeyEnv || p.id.toUpperCase().replace(/[^A-Z0-9_]/g, '_') + '_API_KEY',
-      api: p.api || 'openai-completions',
-      baseURL: p.baseURL || '',
-      // 模型：id、name，以及通过校验的 contextWindow / maxTokens / input / reasoningEfforts（见 config-managed.js）。
-      // 这些字段原先被丢掉，节点上的模型因此读不了图片；provider 级只落 displayName / streamIdleTimeoutMs。
-      models: (p.models || []).filter((m) => m && typeof m.id === 'string').map(cleanPiModel),
-      ...cleanPiProviderExtras(p),
-    }
-  }
+  const providers = managed.providers
   let text = managed.writePi === false ? existing : replaceManagedEntry(existing, PI_ENTRY, buildPatchEntry(providers, payload.defaultModel))
   for (const plugin of managed.plugins || []) {
     text = replaceManagedEntry(text, plugin.entryId, buildPluginEntry(plugin))
@@ -574,7 +587,8 @@ function legacyAdopted(syncState, bakDir, id) {
  * @param {function} [opts._restartFn] 重启函数（仅测试注入，生产不传）
  * @param {boolean} [opts._systemd] 强制「是否 systemd」（仅测试注入；缺省：注入了 _restartFn 视为 true，否则探测本机）
  * @param {function} [opts._afterWrite] 每次写盘后的钩子 (kind, path)（仅测试注入：模拟落盘后文件被截断）
- * @returns {object} { ok: boolean, appliedRevision?: number, error?: string, rollbackRevision?: number, shouldRestart?: boolean }
+ * @param {function} [opts.confirmLive] 可选的运行时验证；提供时调用方须 await 结果。
+ * @returns {object | Promise<object>} { ok: boolean, appliedRevision?: number, error?: string, rollbackRevision?: number, shouldRestart?: boolean }
  */
 export function handleConfigPush({
   data,
@@ -584,6 +598,8 @@ export function handleConfigPush({
   logger,
   _restartFn,
   _afterWrite,
+  localFallbacks,
+  confirmLive,
   _systemd,
 }) {
   const log = logger || (() => {})
@@ -614,6 +630,8 @@ export function handleConfigPush({
   if (data.schema === 2) {
     try {
       plugins = validatePlugins(data.plugins)
+      const fallback = plugins.find(p => p.entryId === 'llm-fallbacks')
+      if (fallback) fallback.config = withLocalRoles(fallback.config, localFallbacks)
     } catch (err) {
       const code = err instanceof ConfigSyncError ? err.code : 'plugin-config-invalid'
       log('warn', 'config-sync: plugins rejected', { revision, code, path: err?.path ?? '' })
@@ -636,7 +654,8 @@ export function handleConfigPush({
   // 4. 计算合并内容（全部在内存里；任何一步抛错都还没动文件）
   let newCredsContent
   let newPatchContent
-  const payloadRefs = {}
+  let expectedProviders
+  const payloadRefs = Object.create(null)
   let removedRefs
   let ownedRefs
   const ownedEntries = []
@@ -705,7 +724,8 @@ export function handleConfigPush({
     if (credProblem) throw new ConfigSyncError(credProblem)
 
     const before = had.patch ? readFileSync(patchPath, 'utf-8') : ''
-    newPatchContent = mergePatch(patchPath, data, { plugins, removeEntries, writePi })
+    expectedProviders = piProviders(data)
+    newPatchContent = mergePatch(patchPath, data, { plugins, removeEntries, writePi, providers: expectedProviders })
     const expected = Object.fromEntries(plugins.map((p) => [p.entryId, buildPluginEntry(p)]))
     const patchProblem = checkMergedPatch(before, newPatchContent, [PI_ENTRY, ...entryIds, ...removeEntries], { ...expected })
     if (patchProblem) throw new ConfigSyncError(patchProblem)
@@ -764,7 +784,7 @@ export function handleConfigPush({
   const oldPluginFp = extractPluginFingerprints(syncState.lastPayload?.plugins)
   const newPluginFp = extractPluginFingerprints(plugins)
   const legacy = isLegacyState(syncState)
-  const shouldRestart = legacy || !sameFingerprints(oldFingerprints, newFingerprints) || !sameFingerprints(oldPluginFp, newPluginFp) || removedRefs.length > 0
+  const needsReload = legacy || !sameFingerprints(oldFingerprints, newFingerprints) || !sameFingerprints(oldPluginFp, newPluginFp) || removedRefs.length > 0
   if (legacy) {
     log('warn', 'config-sync: restart due to legacy-fingerprint (old state file missing schema:2)')
   }
@@ -776,6 +796,7 @@ export function handleConfigPush({
       schema: 2,
       appliedRevision: revision,
       lastPayload: {
+        ...(typeof data.defaultModel === 'string' && data.defaultModel ? { defaultModel: data.defaultModel } : {}),
         providers: data.providers?.map(p => ({ id: p.id, baseURL: p.baseURL || '', apiKeyEnv: p.apiKeyEnv || '', keyDigest: keyDigest(p), modelsDigest: providerModelsDigest(p.models, p) })),
         plugins: pluginDigests(plugins),
       },
@@ -784,31 +805,43 @@ export function handleConfigPush({
       adoptedEntries: [...adoptedStill].sort(),
     }, null, 2) + '\n')
     chmodSync(syncStatePath, 0o600)
-  } catch { /* 非致命 */ }
+  } catch { return fail('sync-state-write-failed') }
 
-  // 10. 回执 ok:true。需要重启时带 restartMode：systemd → 节点自己重启；其它（macOS / Windows / 容器）→ 'manual'，
-  //     界面提示「请重启节点 DSH」，节点不去 spawn 一个不存在的 systemctl。
-  const systemd = typeof _systemd === 'boolean' ? _systemd : (typeof _restartFn === 'function' ? true : systemdAvailable())
-  const result = ack({
-    ok: true, appliedRevision: revision, shouldRestart,
-    ...(shouldRestart ? { restartMode: systemd ? 'systemd' : 'manual' } : {}),
-    ...(adoptedEntries.length > 0 ? { adoptedEntries: [...adoptedEntries] } : {}),
-  })
-
-  // 11. 回执后延迟 ≥300ms 再重启（只在 systemd 下）
-  if (shouldRestart && systemd) {
-    const restartFn = typeof _restartFn === 'function' ? _restartFn : scheduleRestart
-    restartFn(300, log)
-  } else if (shouldRestart) {
-    log('warn', 'config-sync: restart needed but this node is not under systemd; restart the node DSH manually')
+  // DSH may hot-load the atomic patch. A file write alone is not a live
+  // confirmation. Keep the synchronous contract for callers without a probe.
+  const revoked = removedRefs.length > 0 ||
+    (Array.isArray(syncState.ownedEntries) && syncState.ownedEntries.some(id => !ownedEntries.includes(id)))
+  if (needsReload && !legacy && !revoked && confirmLive) {
+    return Promise.resolve().then(() => confirmLive({ providers: expectedProviders, plugins, refs: payloadRefs }))
+      .then(live => finish(live !== true), () => finish(true))
   }
+  return finish(needsReload)
 
-  // 日志只记 id 与数量，绝不带 key / baseURL。
-  log('info', 'config-sync: applied', {
-    revision, shouldRestart, providerCount: newFingerprints.length,
-    pluginIds: plugins.map((p) => p.entryId), removedRefCount: removedRefs.length, adoptedEntryCount: adoptedEntries.length,
-  })
-  return result
+  function finish(shouldRestart) {
+    // 10. 回执 ok:true。需要重启时带 restartMode：systemd → 节点自己重启；其它（macOS / Windows / 容器）→ 'manual'，
+    //     界面提示「请重启节点 DSH」，节点不去 spawn 一个不存在的 systemctl。
+    const systemd = typeof _systemd === 'boolean' ? _systemd : (typeof _restartFn === 'function' ? true : systemdAvailable())
+    const result = ack({
+      ok: true, appliedRevision: revision, shouldRestart,
+      ...(shouldRestart ? { restartMode: systemd ? 'systemd' : 'manual' } : {}),
+      ...(adoptedEntries.length > 0 ? { adoptedEntries: [...adoptedEntries] } : {}),
+    })
+
+    // 11. 回执后延迟 ≥300ms 再重启（只在 systemd 下）
+    if (shouldRestart && systemd) {
+      const restartFn = typeof _restartFn === 'function' ? _restartFn : scheduleRestart
+      restartFn(300, log)
+    } else if (shouldRestart) {
+      log('warn', 'config-sync: restart needed but this node is not under systemd; restart the node DSH manually')
+    }
+
+    // 日志只记 id 与数量，绝不带 key / baseURL。
+    log('info', 'config-sync: applied', {
+      revision, shouldRestart, providerCount: newFingerprints.length,
+      pluginIds: plugins.map((p) => p.entryId), removedRefCount: removedRefs.length, adoptedEntryCount: adoptedEntries.length,
+    })
+    return result
+  }
 }
 
 /**

@@ -9,7 +9,9 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, mkdirSync, statSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { handleConfigPush } from '../lib/node/config-sync.js'
+import { confirmLiveConfig } from '../lib/node/live-config.js'
+import { fallbackSection } from '../lib/node/fallbacks.js'
+import { readSyncedDefault, handleConfigPush } from '../lib/node/config-sync.js'
 import { replaceManagedEntry, validatePatchYaml, findEntryRange, checkMergedPatch, ConfigSyncError } from '../lib/node/config-managed.js'
 
 const KEY = 'sk-deepseek-SECRET-0123456789'
@@ -460,5 +462,145 @@ describe('checkMergedPatch: the pre-write self-check on the merged text', () => 
   test('a merge that touched an unmanaged entry is refused (patch-collateral)', () => {
     const tampered = good.replace('v: 1', 'v: 666')
     assert.equal(checkMergedPatch(before, tampered, ['b'], { b: entry }), 'patch-collateral')
+  })
+})
+
+describe('llm-fallbacks routing on a paired worker', () => {
+  let home
+  beforeEach(() => { home = makeHome() })
+  afterEach(() => rmSync(home.base, { recursive: true, force: true }))
+  const config = {
+    chains: [{ id: 'Auto', label: '默认 #1: "Auto"', entries: ['alpha/m/a@high', 'deepseek-official/deepseek-flash'], timeSlots: [
+      { kind: 'preset', preset: 'glm-valley', chain: ['alpha/*'] },
+      { kind: 'custom', days: [1, 2], start: '22:00', end: '02:00', chain: ['alpha/m'] },
+    ] }],
+    roles: { list: [{ id: 'writer', chain: 'Auto' }] },
+    triggerCodes: ['TIMEOUT'], cooldownMs: 100, maxSwitchesPerStep: 2, recovery: 'half-open', revertPolicy: 'never', tz: 'Asia/Shanghai',
+  }
+  const payload = (revision, settings = config) => ({
+    ...v2(revision, { providers: [], plugins: [{ entryId: 'llm-fallbacks', name: 'not-the-package', config: settings }] }),
+    defaultModel: 'FallbacksChain/Auto',
+  })
+  test('advertise only a deployed, enabled v2 entry; never request unredacted settings', () => {
+    const entry = { ns: 'llm-fallbacks', value: { chains: [] } }
+    assert.equal(fallbackSection({ describe: opts => opts.redactSecrets ? [entry] : [] }), entry)
+    assert.equal(fallbackSection({ describe: () => [{ ...entry, disabled: true }] }), undefined)
+    assert.equal(fallbackSection({ describe: () => [] }), undefined)
+    assert.equal(fallbackSection(undefined), undefined)
+  })
+  test('acknowledge live settings, adapters and credentials before skipping systemd restart', async () => {
+    const data = v2(42)
+    const pi = data.providers[0]
+    const { id, apiKey, ...provider } = pi
+    data.plugins.push(...payload(42).plugins)
+    const roles = { list: [{ id: 'writer', persona: 'local', chain: 'Auto' }] }
+    let reads = 0
+    const services = {
+      settings: { describe({ redactSecrets }) {
+        if (!redactSecrets || !reads++) return []
+        return [
+          { ns: 'llm-pi-ai', user: { providers: { [id]: provider } } },
+          { ns: 'llm-fallbacks', user: { ...config, roles } },
+          { ns: 'llm-deepseek', user: data.plugins[0].config },
+        ]
+      } },
+      credentials: { resolve: async ref => ({ value: ref === 'JINA_API_KEY' ? apiKey : KEY }) },
+      llm: { listProviders: () => [{ id }, { id: 'deepseek-official' }, { id: 'FallbacksChain' }] },
+    }
+    const run = push(home, data, {
+      localFallbacks: { roles },
+      confirmLive: expected => confirmLiveConfig(name => services[name], expected),
+    })
+    assert.equal(run.acks.length, 0)
+    assert.equal(JSON.parse(readFileSync(home.state, 'utf8')).appliedRevision, 42)
+    assert.equal((await run.result).shouldRestart, false)
+    assert.equal(run.acks.length, 1)
+    assert.equal(run.acks[0].d.restartMode, undefined)
+    assert.deepEqual(run.restarts, [])
+    assert.ok(reads >= 2)
+    assert.ok(!JSON.stringify(run).includes(KEY))
+  })
+
+  test('protocol-only changes recheck the live adapter once', async () => {
+    const data = v2(1)
+    push(home, data)
+    data.providers[0].api = 'anthropic-messages'
+    let probes = 0
+    const confirmLive = async () => { probes++; return true }
+    for (const revision of [2, 3]) {
+      const run = push(home, { ...data, revision }, { confirmLive })
+      assert.equal((await run.result).shouldRestart, false)
+      assert.equal(run.acks.length, 1)
+    }
+    assert.equal(probes, 1)
+  })
+
+  test('a stale chain, adapter or credential cannot confirm a reload; stalled reads time out', async () => {
+    const services = {
+      settings: { describe: () => [{ ns: 'llm-fallbacks', user: config }] },
+      llm: { listProviders: () => [{ id: 'FallbacksChain' }] },
+      credentials: { resolve: () => ({ value: 'old' }) },
+    }
+    const expected = { providers: {}, plugins: payload(1).plugins, refs: {} }
+    const probe = () => confirmLiveConfig(name => services[name], expected, { timeoutMs: 15 })
+    assert.equal(await probe(), true)
+    services.llm.listProviders = () => []
+    assert.equal(await probe(), false)
+    services.llm.listProviders = () => [{ id: 'FallbacksChain' }]
+    services.settings.describe = () => [{ ns: 'llm-fallbacks', user: { ...config, cooldownMs: 1 } }]
+    assert.equal(await probe(), false)
+    services.settings.describe = () => [{ ns: 'llm-fallbacks', user: config }]
+    expected.refs = { JINA_API_KEY: PI_KEY }
+    assert.equal(await probe(), false)
+    services.credentials.resolve = () => new Promise(() => {})
+    assert.equal(await probe(), false)
+  })
+
+  test('probe rejection and revocation keep the restart path; no second ACK or secret in logs', async () => {
+    const run = push(home, v2(1), { confirmLive: async () => { throw new Error(KEY) } })
+    assert.equal((await run.result).restartMode, 'systemd')
+    assert.equal(run.acks.length, 1)
+    assert.equal(run.restarts.length, 1)
+    assert.ok(!JSON.stringify(run).includes(KEY))
+    const removed = push(home, payload(2), { confirmLive: async () => true, _systemd: false })
+    assert.equal((await removed.result).restartMode, 'manual')
+    assert.equal(removed.acks.length, 1)
+  })
+  test('chain-only push, reconnect, edit and reset keep node permissions and empty arrays', () => {
+    writeFileSync(home.patch, OTHER_ENTRIES)
+    const local = { id: 'writer', persona: 'local', permissions: { deny: ['shell'], allow: [] } }
+    const extra = { localFallbacks: { roles: { list: [local] } }, _systemd: false }
+    const first = push(home, payload(1), extra)
+    assert.equal(first.result.restartMode, 'manual')
+    assert.equal(readSyncedDefault(home.dshHome), 'FallbacksChain/Auto')
+    const patch = () => readFileSync(home.patch, 'utf8')
+    const settings = () => JSON.parse(patch().split('name: "dsh-llm-fallbacks"\n  config: ')[1].trim())
+    assert.deepEqual(settings().chains, config.chains)
+    assert.deepEqual(settings().roles.list, [{ ...local, chain: 'Auto' }])
+    assert.ok(!readFileSync(home.state, 'utf8').includes('persona'))
+    assert.equal(push(home, payload(1), extra).result.stale, true)
+    assert.equal(push(home, payload(2), extra).result.shouldRestart, false)
+    assert.equal(push(home, payload(3, { ...config, cooldownMs: 500 }), extra).result.shouldRestart, true)
+    assert.equal(settings().cooldownMs, 500)
+    assert.equal(push(home, { ...payload(4, { chains: [] }), defaultModel: null }, extra).result.ok, true)
+    assert.deepEqual(settings(), { chains: [], roles: { list: [local] } })
+    assert.equal(readSyncedDefault(home.dshHome), null)
+    assert.ok(patch().startsWith(OTHER_ENTRIES))
+  })
+  test('untrusted policy, recursive selectors, malformed schedules and credential injection never reach disk', () => {
+    for (const settings of [
+      { ...config, secret: 'private' },
+      { ...config, roles: { list: [{ id: 'writer', chain: 'Auto', permissions: { allow: ['shell'] } }] } },
+      { chains: [{ ...config.chains[0], entries: ['FallbacksChain/Auto'] }] },
+      { chains: [{ ...config.chains[0], timeSlots: [{ kind: 'custom', start: '29:00', end: '01:00', chain: ['a/b'] }] }] },
+      { ...config, maxSwitchesPerStep: -1 },
+    ]) {
+      const { result } = push(home, payload(1, settings))
+      assert.equal(result.error, 'plugin-config-invalid')
+    }
+    const data = payload(1)
+    data.plugins[0].credentialRefs = deepseek().credentialRefs
+    assert.equal(push(home, data).result.error, 'plugin-config-invalid')
+    assert.equal(existsSync(home.state) || existsSync(home.patch) || existsSync(home.cred), false)
   })
 })

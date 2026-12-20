@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-`dsh-ai-cluster` 0.5.0 is a DSH plugin. The hub uses the AI Cluster Control panel to view nodes and assign tasks. Workers run tasks in their own workspaces and send back the results. The protocol version remains **1**.
+`dsh-ai-cluster` 0.5.1 is a DSH plugin. The hub uses the AI Cluster Control panel to view nodes and assign tasks. Workers run tasks in their own workspaces and send back the results. The protocol version remains **1**.
 
 **Operating mode**: choose on first opening Overview. Standalone is the default. Both plugins share a choice per DSH_HOME. Existing configured roles, connection addresses and pairings are retained. Use **Switch operating mode** to change it, finish pending work and receipts, then restart DSH.
 
@@ -18,7 +18,9 @@ dsh plugin install <tgz>
 2. Enable the worker, enter the pairing code, and set `roots` to the local directories it can access. Check that the worker appears online in the hub’s Machines tab.
 3. In the Tasks tab, choose a node and task type, then enter the task. For agent tasks, you can specify a model with `model`.
 
-When using DS-Bot, install the same two release archives on the hub and every worker. Before an upgrade, distribute both archives and verify their SHA-256 checksums on each machine. Once running work has drained, fully quit Desktop and stop all worker Harness services in the maintenance window. Install the pair everywhere before starting Desktop and the workers. Verify the installed versions, archive checksums, and worker connections before resuming dispatch. Paired workers can communicate directly while the hub is offline.
+**Models and fallback chains**: in alliance mode install Cluster-Bot ds-v4.14.10 and enable LLM Fallbacks 0.9.2-fork.2 on both sides. Configure models and chains on the Hub. Direct provider credentials are sent over an encrypted connection to trusted workers. Local role prompts and tool permissions are not shared. Workers check active settings, adapters and credentials before skipping a restart. Revocation or failed verification keeps the normal restart path.
+
+When using Cluster-Bot, install the same two release archives on the hub and every worker. Before an upgrade, distribute both archives and verify their SHA-256 checksums on each machine. Once running work has drained, fully quit Desktop and stop all worker Harness services in the maintenance window. Install the pair everywhere before starting Desktop and the workers. Verify the installed versions, archive checksums, and worker connections before resuming dispatch. Paired workers can communicate directly while the hub is offline.
 
 Use `bin/dsh-remote-setup.js` (command name `dsh-remote-setup`) to generate configuration, or run it with `--doctor` to check your configuration. On Windows, double-click `bin/setup.cmd` to open the wizard. See the [deployment guide](profiles/README.md) for full configuration instructions.
 

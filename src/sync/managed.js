@@ -1,3 +1,5 @@
+import { validateFallbacks } from '../../lib/node/fallbacks.js'
+
 /**
  * P1b-1：受管 patch 条目 / 插件白名单 / 受管凭据的纯函数。
  *
@@ -200,6 +202,11 @@ function validateDeepseekConfig(config) {
  * 所以必须写节点自己的名字，不能用载荷里的。refs 是该插件允许同步的凭据 ref 名。
  */
 export const MANAGED_PLUGINS = Object.freeze({
+  'llm-fallbacks': Object.freeze({
+    name: 'dsh-llm-fallbacks',
+    refs: Object.freeze([]),
+    validate: config => validateFallbacks(config, bad),
+  }),
   'llm-deepseek': Object.freeze({
     name: '@deepseek-ai/dsh-llm-deepseek-api-key',
     refs: Object.freeze(['DEEPSEEK_API_KEY']),
@@ -283,6 +290,9 @@ function emit(value, indent, lines) {
 /** 一个受管插件条目的 YAML 文本（无结尾换行）。 */
 export function buildPluginEntry({ entryId, name, config }) {
   const lines = [`- id: ${entryId}`, `  name: ${JSON.stringify(name)}`]
+  // Flow-style YAML preserves empty arrays (including the explicit clear
+  // chains: []) and nested role data without interpreting text as YAML.
+  if (entryId === 'llm-fallbacks') return [...lines, '  config: ' + JSON.stringify(config)].join('\n')
   if (Object.keys(config).length > 0) {
     lines.push('  config:')
     emit(config, 4, lines)
