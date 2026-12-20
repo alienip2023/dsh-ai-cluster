@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -147,4 +147,40 @@ test('authenticated origins do not share receipts, even across a restart or hub 
   const pending = link.postAsync('a', 'work/result', {}, { rid: 'outgoing' })
   await assert.rejects(link.postAsync('b', 'work/result', {}, { rid: 'outgoing' }), /another route/)
   await pending
+})
+
+test('large receipt checkpoints survive rollback, retry, trim and restart at the same count', async t => {
+  const { file, disk } = fixture(t)
+  const seen = Object.fromEntries(Array.from({ length: 1024 }, (_, i) => ['legacy-' + i, i]))
+  writeFileSync(file, JSON.stringify({ out: {}, seen }))
+  let deliveries = 0
+  let now = 2000
+  const open = () => createReliableLink({ self: 'hub', file, now: () => now, seenMax: 1024,
+    ready: () => true, send: () => true, deliver() { deliveries++ } })
+  const link = open()
+  const post = () => link.post('n', 'work/task', { value: '中文' })
+  const rid = post()
+  await link.receive('n', REL_ACK, { rid })
+  assert.deepEqual(disk(), { out: {}, seen })
+
+  // Block replacement of the checkpoint after the tail has been encoded.
+  renameSync(file, file + '.old')
+  mkdirSync(file)
+  const frame = { rid: '带"引号', type: 'work/result' }
+  assert.equal(await link.receive('n', REL_FRAME, frame), 'failed')
+  rmSync(file, { recursive: true })
+  renameSync(file + '.old', file)
+  post()
+  assert.deepEqual(disk().seen, seen, 'failed receipt must not leak into the next unrelated write')
+  link.tick()
+  link.tick()
+  const saved = disk()
+  assert.equal(Object.keys(saved.seen).length, 1024)
+  assert.equal(saved.seen['legacy-0'], undefined)
+  assert.equal(saved.seen['\0' + JSON.stringify(['n', frame.rid])], now)
+  assert.equal(await open().receive('n', REL_FRAME, frame), 'duplicate')
+  assert.equal(deliveries, 1)
+  now += 8 * 86400_000
+  link.tick()
+  assert.deepEqual(disk().seen, {})
 })

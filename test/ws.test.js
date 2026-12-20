@@ -580,3 +580,31 @@ test('closed sockets release partial frames and bound tiny continuation storage'
   peer.emit('close')
   assert.equal(second.parser.buf.length + second.parser.fragBytes, 0)
 })
+
+test('split masked binary frames grow geometrically and do not pin a large prefix', () => {
+  const socket = new EventEmitter()
+  const conn = new WSConnection(socket)
+  const messages = []
+  conn.on('message', (data, binary) => messages.push({ data, binary }))
+  const payload = Buffer.alloc(2 * 1024 * 1024, 0x52)
+  const frame = buildFrame({ opcode: OP.BINARY, mask: true, payload })
+  const next = buildFrame({ payload: Buffer.from('ok') })
+  const stores = new Set()
+  for (let i = 0; i < frame.length - 1; i += 16384) {
+    socket.emit('data', frame.subarray(i, Math.min(i + 16384, frame.length - 1)))
+    stores.add(conn.parser.buf.buffer)
+  }
+  assert.ok(stores.size <= 10, 'no allocation per TLS record')
+  socket.emit('data', Buffer.concat([frame.subarray(-1), next.subarray(0, 1)]))
+  assert.deepEqual(messages, [{ data: payload, binary: true }])
+  assert.equal(conn.parser.partial, null)
+  assert.equal(conn.parser.buf.length, 1)
+  assert.ok(conn.parser.buf.buffer.byteLength <= 65536)
+  socket.emit('data', next.subarray(1))
+  assert.deepEqual(messages[1], { data: Buffer.from('ok'), binary: false })
+  socket.emit('data', frame.subarray(0, 14))
+  socket.emit('data', frame.subarray(14, 15))
+  assert.ok(conn.parser.partial.length < 1024, 'a declared size alone cannot reserve a whole frame')
+  socket.emit('close')
+  assert.equal(conn.parser.partial, null)
+})
