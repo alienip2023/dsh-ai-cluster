@@ -348,7 +348,7 @@ test('RelayLink：ready 时 requestNodeList 返回 true 且幂等', async (t) =>
   })
 })
 
-/* ═══════════ 二、节点目录对齐：hello/hub 会丢，必须显式请求 ═══════════ */
+/* ═══════════ 二、节点目录对齐：保留 hello/hub，同时显式请求 ═══════════ */
 
 /**
  * 「中继立即推送」场景 —— 这一节验的是 RelayLink 注释里写的那条理由，不是推测。
@@ -390,16 +390,7 @@ test('RelayLink：中继立即推送的 hello/hub 与 101 同段到达（head �
   assert.ok(Array.isArray(sample.d.nodes), 'hello/hub 带 nodes 目录')
 })
 
-test('RelayLink：真实链路里 hello/hub 收不到，但显式 node/list 每次都到', async (t) => {
-  // 与上一条同一平台前提：hello/hub "必然丢"依赖"必然同段"。darwin 上它
-  // 有时会到达（实测 1/8），断言 100% 丢失在 macOS 是伪命题，显式 skip。
-  // skip 掉的只是"丢失比例"；node/list 的送达契约由上面
-  // 「连上后自动 requestNodeList」「ready 时 requestNodeList → 中继回目录」
-  // 两条用例继续覆盖，不受影响。
-  if (process.platform === 'darwin') {
-    t.skip('macOS 的 TCP 分段时机不保证 hello/hub 100% 丢失（平台特性，非回归）')
-    return
-  }
+test('RelayLink：真实链路每次都收到 hello/hub 和显式 node/list', async (t) => {
   const ROUNDS = 8
   let helloSeen = 0
   let listSeen = 0
@@ -419,16 +410,17 @@ test('RelayLink：真实链路里 hello/hub 收不到，但显式 node/list 每�
       label: 'node/list arrived',
       timeoutMs: 3000,
     })
-    await sleep(60)
-    if (frames.some((f) => f.t === RELAY_FRAME.HELLO_HUB)) helloSeen += 1
-    if (frames.some((f) => f.t === RELAY_FRAME.NODE_LIST)) listSeen += 1
+    await waitFor(() => frames.some(f => f.t === RELAY_FRAME.HELLO_HUB), {
+      label: 'hello/hub arrived',
+      timeoutMs: 3000,
+    })
+    helloSeen += frames.filter(f => f.t === RELAY_FRAME.HELLO_HUB).length
+    listSeen += frames.filter(f => f.t === RELAY_FRAME.NODE_LIST).length
     link.stop()
   }
 
-  assert.equal(listSeen, ROUNDS, `显式请求的 node/list 必须每次都到（实际 ${listSeen}/${ROUNDS}）`)
-  // 上一条断言解释了原因：hello/hub 挤在 101 的同一个 TCP 段里，而 RelayLink 的
-  // message 监听器要等 connect() resolve 之后才挂得上 —— 必然丢。
-  assert.equal(helloSeen, 0, `hello/hub 应 100% 丢失（实际收到 ${helloSeen}/${ROUNDS}）`)
+  assert.equal(listSeen, ROUNDS, '每次显式请求须收到一次 node/list')
+  assert.equal(helloSeen, ROUNDS, '即使与升级响应同段，每次连接也须收到一次 hello/hub')
 })
 
 test('RelayLink：连上后自动 requestNodeList —— 目录里能看到已注册节点，且无 node/online 重播', async (t) => {
