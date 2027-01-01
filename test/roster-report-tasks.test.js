@@ -68,6 +68,10 @@ test('the card list and fields are capped, a wrong type is dropped, an empty lis
 test('watch counts are optional, bounded and do not carry private selectors', async () => {
   const src = await import('../src/roster/report.js')
   for (const clean of [cleanRosterBots, src.cleanRosterBots]) {
+    const report = initiativeState => clean([{ id: 'b1', initiativeState, initiative: { text: 'private' } }])[0]
+    assert.equal(report('held').initiativeState, 'held')
+    assert.equal(report('running').initiative, undefined)
+    assert.equal(report({ text: 'private' }).initiativeState, undefined)
     const counts = { active: 2, paused: 1, error: 0 }
     const read = watchCounts => clean([{ id: 'b1', watchCounts, eventWatches: [{ path: 'hidden' }] }])[0]
     assert.deepEqual(read({ ...counts, path: 'hidden', titles: ['hidden'] }).watchCounts, counts)

@@ -981,6 +981,11 @@ function eventSelector(raw) {
   }
   const { kind, repo, watch, prNumbers, url, etag } = raw
   const params = { kind }
+  if (raw.only !== undefined) {
+    if (!Array.isArray(raw.only) || raw.only.length < 1 || raw.only.length > 16 ||
+      !raw.only.every(term => typeof term === 'string' && term.trim() && term.length <= 64 && !/\p{Cc}/u.test(term))) return
+    params.only = [...raw.only]
+  }
   if (etag !== undefined) {
     if (!eventTag(etag)) return
     params.etag = etag
@@ -1007,7 +1012,8 @@ function eventSnapshot(raw) {
   for (const row of raw.items) {
     if (![row?.key, row?.version].every(v => typeof v === 'string' && /^[a-f0-9]{32}$/.test(v)) ||
       typeof row.title !== 'string' || row.title.length > 240) return
-    items.push({ key: row.key, version: row.version, title: row.title })
+    if (row.matched !== undefined && typeof row.matched !== 'boolean') return
+    items.push({ key: row.key, version: row.version, title: row.title, ...(row.matched === undefined ? {} : { matched: row.matched }) })
   }
   return { items, ...(raw.etag ? { etag: raw.etag } : {}) }
 }

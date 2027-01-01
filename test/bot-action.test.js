@@ -143,6 +143,10 @@ test('event probes carry only scoped selectors and bounded, replayable metadata'
     const check = p => api.validateBotAction({ ...data, params: p })
     assert.deepEqual(check(data.params).action.params, params)
     assert.deepEqual(check(github).action.params, github)
+    for (const selector of [params, github]) {
+      assert.deepEqual(check({ ...selector, only: ['docs', '新版本'] }).action.params.only, ['docs', '新版本'])
+      for (const only of [[], [''], ['x\n'], [42], Array(17).fill('x'), ['x'.repeat(65)]]) assert.equal(check({ ...selector, only }).ok, false)
+    }
     for (const selector of [{ kind: 'session' }, { kind: 'work', workId: 'task:42' }]) {
       assert.deepEqual(check(selector).action.params, selector)
       assert.equal(check({ ...selector, botId: 'elsewhere' }).ok, false)
@@ -155,6 +159,8 @@ test('event probes carry only scoped selectors and bounded, replayable metadata'
       assert.equal(check(bad).ok, false)
     }
     const result = items => api.validateBotActionResult({ ...base, ok: true, snapshot: { items } })
+    assert.deepEqual(result([{ ...item, matched: false, body: 'hidden' }]).result.snapshot.items, [{ ...item, matched: false }])
+    assert.equal(result([{ ...item, matched: 'yes' }]).ok, false)
     assert.equal(result(Array(101).fill(item)).ok, false)
     assert.equal(result([{ ...item, title: 'x'.repeat(241) }]).ok, false)
     assert.deepEqual(result([{ ...item, body: 'private' }]).result.snapshot, { items: [item] })
