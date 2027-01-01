@@ -105,3 +105,69 @@ test('a failed attempt is not remembered, so a retry runs for real', async () =>
   assert.equal(sent[0].ok, false)
   assert.equal(sent[1].ok, true)
 })
+
+test('worker session frames keep scoped identity, bounded input and only public receipt fields', async () => {
+  const taskId = 'worker-12345678-1234-1234-1234-123456789012'
+  const data = { ...base, action: 'worker-start', params: { taskId, text: 'check', sessionId: 'private' } }
+  for (const validate of [validateBotAction, wire.validateBotAction]) {
+    assert.deepEqual(validate(data).action.params, { taskId, text: 'check' })
+    assert.equal(validate({ ...data, params: { taskId, text: 'x'.repeat(4001) } }).ok, false)
+    assert.equal(validate({ ...data, action: 'worker-stop', params: { taskId: 'legacy' } }).ok, false)
+    assert.equal(validate({ ...data, action: 'worker-send', params: { taskId } }).ok, false)
+    assert.deepEqual(validate({ ...data, action: 'worker-inspect' }).action.params, { taskId })
+  }
+  let count = 0
+  const receiver = async () => {
+    count++
+    return { ok: true, worker: { id: taskId, revision: 1, status: 'done', summary: 'x'.repeat(5000), private: true } }
+  }
+  const [one, two] = await Promise.all([run(data, receiver), run(data, receiver)])
+  assert.equal(count, 1)
+  assert.deepEqual(one, two)
+  const payload = one.sent[0].payload
+  assert.deepEqual(payload.worker, { id: taskId, revision: 1, status: 'done', summary: 'x'.repeat(4000) })
+  for (const validate of [validateBotActionResult, wire.validateBotActionResult]) {
+    assert.deepEqual(validate(payload).result.worker, payload.worker)
+    assert.equal(validate({ ...payload, ok: false }).result.worker, undefined)
+  }
+  await run({ ...data, remoteBotId: 'b2' }, receiver)
+  assert.equal(count, 2)
+})
+
+test('event probes carry only scoped selectors and bounded, replayable metadata', async () => {
+  const params = { kind: 'rss', url: 'https://example.org/news', etag: '"abc"' }
+  const data = { ...base, action: 'event-probe', params: { ...params, headers: {}, account: 'private' } }
+  const github = { kind: 'github', repo: 'example/project', watch: ['pr_state'], prNumbers: [13] }
+  const item = { key: 'b'.repeat(32), version: 'a'.repeat(32), title: 'News' }
+  for (const api of [{ validateBotAction, validateBotActionResult }, wire]) {
+    const check = p => api.validateBotAction({ ...data, params: p })
+    assert.deepEqual(check(data.params).action.params, params)
+    assert.deepEqual(check(github).action.params, github)
+    for (const selector of [{ kind: 'session' }, { kind: 'work', workId: 'task:42' }]) {
+      assert.deepEqual(check(selector).action.params, selector)
+      assert.equal(check({ ...selector, botId: 'elsewhere' }).ok, false)
+    }
+    for (const bad of [{ kind: 'room' }, { kind: 'work' }, { kind: 'work', workId: '../file' },
+      { kind: 'session', sessionId: 'other' }]) assert.equal(check(bad).ok, false)
+    for (const bad of [{ kind: 'folder' }, { ...github, private: true }, { ...github, tokenSecret: 'forbidden' },
+      { kind: 'mail' }, { ...github, repo: 'example/..' }, { ...github, watch: ['other'] },
+      { ...params, url: 'http://host/' }, { ...params, url: 'https://host/?private' }, { ...params, etag: 'bad\nheader' }]) {
+      assert.equal(check(bad).ok, false)
+    }
+    const result = items => api.validateBotActionResult({ ...base, ok: true, snapshot: { items } })
+    assert.equal(result(Array(101).fill(item)).ok, false)
+    assert.equal(result([{ ...item, title: 'x'.repeat(241) }]).ok, false)
+    assert.deepEqual(result([{ ...item, body: 'private' }]).result.snapshot, { items: [item] })
+  }
+  let calls = 0
+  const receive = input => {
+    calls++
+    assert.deepEqual(input.params, params)
+    return { ok: true, snapshot: { items: [{ ...item, body: 'private' }] }, detail: 'private' }
+  }
+  const frames = await Promise.all([run(data, receive), run(data, receive)])
+  for (const f of frames) assert.deepEqual(f.sent[0].payload, { requestId: 'r1', ok: true, snapshot: { items: [item] } })
+  assert.equal(calls, 1)
+  const failed = await run({ ...data, requestId: 'r2' }, () => { throw new Error('private') })
+  assert.equal(failed.sent[0].payload.error, 'event-probe-failed')
+})

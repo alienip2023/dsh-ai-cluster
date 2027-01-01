@@ -64,3 +64,16 @@ test('the card list and fields are capped, a wrong type is dropped, an empty lis
   assert.deepEqual(cleanRosterCards([]), [])
   assert.equal('cards' in cleanRosterBots([{ id: 'b1' }])[0], false)
 })
+
+test('watch counts are optional, bounded and do not carry private selectors', async () => {
+  const src = await import('../src/roster/report.js')
+  for (const clean of [cleanRosterBots, src.cleanRosterBots]) {
+    const counts = { active: 2, paused: 1, error: 0 }
+    const read = watchCounts => clean([{ id: 'b1', watchCounts, eventWatches: [{ path: 'hidden' }] }])[0]
+    assert.deepEqual(read({ ...counts, path: 'hidden', titles: ['hidden'] }).watchCounts, counts)
+    assert.equal(read(counts).eventWatches, undefined)
+    for (const bad of [undefined, {}, { ...counts, paused: -1 }, { ...counts, active: 12 }, { ...counts, error: 0.5 }]) {
+      assert.equal(read(bad).watchCounts, undefined)
+    }
+  }
+})

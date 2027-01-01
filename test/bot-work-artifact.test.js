@@ -85,10 +85,38 @@ test('the real worker FS transport calls the artifact hook with only its opaque 
       transport.resetE2E()
       return chunk
     })
-    await assert.rejects(registry.fsRequest(workerId, OP, { artifactId, offset: 0 }, { timeoutMs: 250 }), { code: ERROR_CODE.FS_TIMEOUT })
+    await assert.rejects(registry.fsRequest(workerId, OP, { artifactId, offset: 0 }, { timeoutMs: 250 }), { code: ERROR_CODE.FS_TIMEOUT, transport: true })
     assert.equal(hookRan, true)
     assert.equal(responses, 0)
   })
+})
+
+test('only local transport failures mark an in-flight artifact read for retry', async t => {
+  const registry = new NodeRegistry({ log() {} })
+  t.after(() => registry.dispose())
+  registry.nodes.set(workerId, { nodeId: workerId, online: true, e2e: {} })
+  const ids = []
+  registry.send = (_nodeId, _type, _data, opts) => { ids.push(opts.id); return true }
+  const read = () => registry.fsRequest(workerId, OP, { artifactId, offset: 7 })
+  const first = read()
+  registry.fsCancelForNode(workerId)
+  await assert.rejects(first, { code: ERROR_CODE.FS_TIMEOUT, transport: true })
+  const second = read()
+  assert.notEqual(ids[0], ids[1])
+  registry.handleFsRes(workerId, { replyTo: ids[0], ok: true, result: chunk }, { authenticated: true })
+  registry.handleFsRes(workerId, {
+    replyTo: ids[1], ok: false, code: ERROR_CODE.FS_TIMEOUT, transport: true,
+  }, { authenticated: true })
+  await assert.rejects(second, { code: ERROR_CODE.FS_TIMEOUT, transport: false })
+  const send = registry.send
+  registry.send = () => { throw new Error('send failed') }
+  await assert.rejects(read(), /send failed/)
+  assert.equal(registry.fsPending.size, 0)
+  registry.send = send
+  const last = read()
+  registry.dispose()
+  assert.equal(registry.fsPending.size, 0)
+  await assert.rejects(last, { code: 'aborted' })
 })
 
 test('a Work artifact request requires an authenticated E2E channel', async (t) => {

@@ -73,7 +73,7 @@ import {
   signIdentity,
   writeJsonAtomic,
 } from '../trust/index.js'
-import { cleanRosterSkills } from './report.js'
+import { cleanRosterBots, cleanRosterSkills } from './report.js'
 
 // Copies of lib/hub/hub-util.js (errText, numOr) and lib/hub/e2e-heal.js, kept byte-for-byte
 // in behavior; lib/ is outside this slice's import boundary.
@@ -1043,7 +1043,7 @@ export function withIngest(Base) {
             const report = {
               nodeId,
               hostname: typeof d.hostname === 'string' ? d.hostname : '',
-              bots: Array.isArray(d.bots) ? d.bots : [],
+              bots: cleanRosterBots(d.bots),
               online: true,
             }
             const skills = cleanRosterSkills(d.skills)
